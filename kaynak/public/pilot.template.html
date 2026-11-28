@@ -164,7 +164,7 @@
       <button class="ib" id="mMeas" title="Mesafe ölçümü (NM)">📏 Mesafe</button>
       <button class="ib" id="mPat" title="Trafik paterni çizgileri">Patern çizgileri</button>
       <button class="ib" id="mDN" title="Gündüz / gece (meydan ışıkları)">☀ Day</button>
-      <div class="ib" id="mX" title="Senaryo hızı" style="padding:0 4px;gap:2px">Hız <button data-x="1" class="xb on">×1</button><button data-x="2" class="xb">×2</button><button data-x="3" class="xb">×3</button><button data-x="4" class="xb">×4</button></div>
+      <div class="ib" id="mX" title="Senaryo hızı" style="padding:0 4px;gap:2px">Hız <button id="bPause" class="xb" title="Senaryoyu durdur / devam (P)">⏸</button><button data-x="0.5" class="xb">×½</button><button data-x="1" class="xb on">×1</button><button data-x="2" class="xb">×2</button><button data-x="3" class="xb">×3</button><button data-x="4" class="xb">×4</button></div>
       <div class="drop" id="dPat" hidden>
         <label>Pist <select id="plRwy"></select> <select id="plHand"><option value="L">Sol</option><option value="R">Sağ</option><option value="B">İkisi</option></select></label>
         <label><input type="checkbox" data-leg="dep" checked> Departure</label><label><input type="checkbox" data-leg="up" checked> Upwind</label>
@@ -650,7 +650,7 @@ function approach(a,dt){
 // size by weight class: width W, base point B before the threshold, crosswind C past the far end, height h ft AGL
 function patDims(w){ return w==='L'?{W:1.0*NM,B:1.2*NM,C:0.8*NM,h:1000}:w==='M'?{W:1.5*NM,B:2.0*NM,C:1.0*NM,h:1500}:{W:2.0*NM,B:2.5*NM,C:1.2*NM,h:1500}; }
 const patSide=(E,hand)=>{ const u=RW[E].u; return hand==='L'?[-u[1],u[0]]:[u[1],-u[0]]; };
-const patSpd=a=>a.perf.w==='L'?a.perf.vapp+20:Math.min(210,a.perf.vapp+45);
+const patSpd=a=>a.perf.w==='L'?a.perf.vapp+20:Math.min(170,a.perf.vapp+30);   // visual circuit speed (jets ~160-170 kt)
 function patP(E,hand,al,off){ const R=RW[E], sd=patSide(E,hand); return [R.thr[0]+R.u[0]*al+sd[0]*off,R.thr[1]+R.u[1]*al+sd[1]*off]; }
 function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,al,o);
   return { dep:[P(0,0),P(R.len+D.C,0)], up:[P(0,-0.25*NM),P(R.len,-0.25*NM)], cw:[P(R.len+D.C,0),P(R.len+D.C,D.W)],
@@ -686,7 +686,11 @@ function circuit(a,dt){
     if(off>=D.W-1.1*turnLead(a)) leg('join'); return; }
   if(C.leg==='entry'){   // 45° entry: go to a point outside the downwind, abeam mid-runway, then cut in at 45°
     const d=Math.max(0.8*NM,1.6*TL), EP=patP(C.end,C.hand,(C.short?0.2:0.5)*R.len+d,D.W+d);
-    if(steerTo(a,EP)<TL+250) leg('join'); return; }
+    // first get established on the 45° entry track (so it reaches the downwind already pointing the right way and doesn't overshoot it)
+    const dv=hv(dwH), ib=[(dv[0]-sd[0])/Math.SQRT2,(dv[1]-sd[1])/Math.SQRT2], ibH=brg([0,0],ib), EP0=[EP[0]-ib[0]*1.6*TL,EP[1]-ib[1]*1.6*TL];
+    if(!C.e45){ if(steerTo(a,EP0)<TL||Math.abs(norm180(brg(a.pos,EP)-ibH))<25) C.e45=true; return; }
+    interceptLine(a,EP,ibH,30); const w=[a.pos[0]-EP[0],a.pos[1]-EP[1]];
+    if(w[0]*ib[0]+w[1]*ib[1]>-(TL*0.8)) leg('join'); return; }
   if(C.leg==='join'){ interceptLine(a,patP(C.end,C.hand,0,D.W),dwH,45);
     if(Math.abs(off-D.W)<150&&Math.abs(norm180(a.hdg-dwH))<20) leg('downwind');
     else if(C.baseReq&&al<=-D.B+TL&&Math.abs(norm180(a.hdg-dwH))<60) leg('baseturn'); return; }
@@ -1116,8 +1120,10 @@ function checkCollisions(){
     for(const c of [a,b]){ if(c.mode==='crash') continue; c.mode='crash'; c.path=null; c.ias=0; c.vs=c.air?-3000:0; c.crash=Date.now(); c.status='ÇARPIŞMA'; }
     toast(`ÇARPIŞMA: ${a.cs} – ${b.cs}`); renderStrips(); renderFMS(); } }
 function stepCrash(a,dt){ if(a.air){ a.alt=Math.max(ELEV,a.alt-50*dt); if(a.alt<=ELEV+1){ a.air=false; a.alt=ELEV; } } }
-function simStep(dt){
-  for(const a of TR){
+// dtG: time step for taxiing traffic (shown at ×SIMK so it looks right next to the 2×-drawn aircraft);
+// dtA: real-time step for aircraft in the air and on the runway (Omar: airborne traffic was far too fast at ×2)
+function simStep(dtG,dtA){ if(dtA==null) dtA=dtG;
+  for(const a of TR){ const dt=(a.air||a.mode==='tkof'||a.mode==='rto'||a.mode==='rollout')?dtA:dtG;
     if(a.mode==='hold-taxi') continue;
     if(a.mode==='crash'){ stepCrash(a,dt); continue; }
     if(!a.air&&a.mode!=='tkof'&&a.pitch){ a.tdHold=(a.tdHold||0)-dt; if(a.tdHold<=0) a.pitch=Math.max(0,a.pitch-1.6*dt); }   // main gear first, nose wheel comes down ~1.5 s later
@@ -1128,15 +1134,16 @@ function simStep(dt){
     else if(a.mode==='rollout') stepRollout(a,dt);
     else if(a.air) stepAir(a,dt);
   }
-  for(const a of TR) if(a.kind==='ac'){ if(!a.perf.gear) a.gearDown=true; const t=a.gearDown?1:0; a.gearK=a.gearK==null?t:a.gearK+clamp(t-a.gearK,-dt/6,dt/6); }
+  for(const a of TR) if(a.kind==='ac'){ if(!a.perf.gear) a.gearDown=true; const t=a.gearDown?1:0; a.gearK=a.gearK==null?t:a.gearK+clamp(t-a.gearK,-dtA/6,dtA/6); }
   luBehindTick(); checkCollisions();
 }
 const SIMK=2; // ×1 = 2 iç adım: uçaklar 2× ölçekte çizildiği için gerçek hız böyle doğru görünüyor (Ömer)
-let SIMX=1, lastIcon=0;   // scenario speed ×1..×4 (traffic only; the clock and weather stay real time)
-function setSimX(x){ SIMX=x; document.querySelectorAll('#mX [data-x]').forEach(b=>b.classList.toggle('on',+b.dataset.x===x)); }
+let SIMX=1, PAUSED=false, lastIcon=0;   // scenario speed ×1..×4 (traffic only; the clock and weather stay real time)
+function setPause(v){ PAUSED=v; const b=$('bPause'); if(b){ b.classList.toggle('on',v); b.textContent=v?'▶':'⏸'; b.style.background=v?'#b23a2a':''; } toast(v?'Senaryo DURDURULDU':'Senaryo devam ediyor'); }
+function setSimX(x){ SIMX=x; if(PAUSED) setPause(false); document.querySelectorAll('#mX [data-x]').forEach(b=>b.classList.toggle('on',+b.dataset.x===x)); }
 // the sim steps once per drawn frame (smooth on Windows, where 33 ms timers fire unevenly at ~31/47 ms);
 // a slow timer keeps it running while the tab is hidden and frames stop
-function simTick(){ const now=performance.now(); let dt=(now-simLast)/1000; if(dt<0.004) return; simLast=now; dt=Math.min(dt,1); for(let i=0;i<SIMX*SIMK;i++) simStep(dt); broadcast(); if(now-lastIcon>=100){ lastIcon=now; iconState(); } }
+function simTick(){ const now=performance.now(); let dt=(now-simLast)/1000; if(dt<0.004) return; simLast=now; dt=Math.min(dt,1); if(!PAUSED){ const n=Math.max(1,Math.ceil(SIMX*SIMK)); for(let i=0;i<n;i++) simStep(dt*SIMX*SIMK/n,dt*SIMX/n); } broadcast(); if(now-lastIcon>=100){ lastIcon=now; iconState(); } }
 (function simRAF(){ simTick(); requestAnimationFrame(simRAF); })();
 // hidden / background tab (e.g. pilot and ATC open as two tabs in one window): the browser stops frames and slows
 // page timers to once a second, so traffic moved in 1 s jumps. A worker timer is not slowed, so it keeps the sim at ~30 Hz.
@@ -1590,7 +1597,9 @@ function gaCmd(k){ const a=SEL; if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki b
 // pattern lines on the map (APP-04)
 const PATV={on:false,end:null,hand:'L',legs:{dep:1,up:1,cw:1,dw:1,base:1,fin:1}};
 $('plRwy').innerHTML=ENDS.map(e=>`<option>${e}</option>`).join(''); $('plRwy').value=activeRwy;
-document.querySelectorAll('#mX [data-x]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); setSimX(+b.dataset.x); toast('Senaryo hızı ×'+b.dataset.x); });
+document.querySelectorAll('#mX [data-x]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); setSimX(+b.dataset.x); toast('Senaryo hızı ×'+(b.dataset.x==='0.5'?'½':b.dataset.x)); });
+$('bPause').onclick=e=>{ e.stopPropagation(); setPause(!PAUSED); };
+document.addEventListener('keydown',e=>{ if((e.key==='p'||e.key==='P')&&!/INPUT|SELECT|TEXTAREA/.test((e.target&&e.target.tagName)||'')) setPause(!PAUSED); });
 $('mDN').onclick=e=>{ e.stopPropagation(); setNight(!WX.inp.night); };
 setTimeout(()=>{ if(WX.inp.night){ $('mDN').textContent='☾ Night'; $('mDN').classList.add('on'); } },0);
 $('mPat').onclick=e=>{ e.stopPropagation(); $('dPat').hidden=!$('dPat').hidden; };
