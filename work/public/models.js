@@ -122,7 +122,7 @@ const MODELS = (()=>{
     const ex=new THREE.Mesh(new THREE.ConeGeometry(r*0.42,len*0.28,14),M('#6b7178')); ex.rotation.x=Math.PI/2; ex.position.z=len/2-len*0.08+len*0.1; g.add(ex);
     return g; }
 
-  function aircraft(type,airline){
+  function aircraft(type,airline,cs){
     const s=S[type]||S.A320, g=new THREE.Group(), lv=LIV[type]||LIV.A320;
     const L=s.L, R=s.R, z0=-L/2; // nose at z0
     const nl=Math.min(L*0.13,R*(s.box?2.2:2.4)), tl=L*0.3;
@@ -195,8 +195,110 @@ const MODELS = (()=>{
     lights.beaconTop=[0,fusY+R*(s.hump?1.6:1.02),z0+L*0.5]; lights.beaconBot=[0,fusY-R*1.02,z0+L*0.45];
     lights.strobeL=lights.navL.slice(); lights.strobeR=lights.navR.slice(); lights.landing=[0,G.wr*2+legH*0.6,z0+G.nose-0.2]; lights.taxi=lights.landing.slice();
     g.userData={gear:gr,gearFixed:!!G.fixed,props,lights,spec:s,flashers:[]};
+    // real-type 3D model (glTF) when one is loaded: hide the hand-built airframe, keep the retractable gear and light anchors
+    if(GLB[type]){ const T=GLB[type], own=T.userData.hasGear;
+      for(const c of g.children) if(own||c!==gr) c.visible=false;
+      const m=T.clone(); applyLivery(m,type,airline,cs); m.position.set(0,own?0:fusY-R,z0); g.add(m); g.userData.glb=true;
+      if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; }
+      g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); }
     return g;
   }
+  // ---------- glTF models of the real types ----------
+  // GLB[type] = template group: nose at z=0 pointing -Z, belly (lowest fuselage point) at y=0, centred on x, length = spec L.
+  const GLB={};
+  function useGLB(type,root,noseAxis,recolor){
+    const s=S[type]; if(!s) return;
+    const piv=new THREE.Group(); piv.add(root); piv.rotation.y=noseAxis==='+x'?Math.PI/2:noseAxis==='-x'?-Math.PI/2:0; piv.updateMatrixWorld(true);
+    const box=new THREE.Box3().setFromObject(piv), len=box.max.z-box.min.z, cx=(box.min.x+box.max.x)/2, v=new THREE.Vector3();
+    let belly=Infinity; const z1=box.min.z+len*0.3, z2=box.min.z+len*0.6;
+    root.traverse(o=>{ if(!o.isMesh) return; const P=o.geometry.attributes.position;
+      for(let i=0;i<P.count;i++){ v.fromBufferAttribute(P,i).applyMatrix4(o.matrixWorld); if(Math.abs(v.x-cx)<0.6&&v.z>z1&&v.z<z2&&v.y<belly) belly=v.y; } });
+    if(!isFinite(belly)) belly=box.min.y;
+    const gearN=root.getObjectByName('gear'), hasGear=!!gearN; if(hasGear) belly=box.min.y;   // model brings its own landing gear: wheels on the ground
+    // wheels (nodes 'wheel_N', geometry centred on the axle): kept under the gear so they retract with it, spun while rolling
+    const wheels=[]; const wl=[]; root.traverse(o=>{ if(/^wheel_\d+$/.test(o.name)) wl.push(o); });
+    for(const w of wl){ const b=new THREE.Box3().setFromObject(w); wheels.push({name:w.name,r:Math.max(0.2,(b.max.y-b.min.y)/2)}); if(gearN) gearN.attach(w); }
+    const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
+    root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
+      if(old.map&&recolor&&old.map.image&&!old.map.__rc){ old.map.__rc=1;   // pixel recolour of the model's own paint (e.g. green -> Boeing blue)
+        const im=old.map.image, c=document.createElement('canvas'); c.width=im.width; c.height=im.height; const x=c.getContext('2d'); x.drawImage(im,0,0);
+        const d=x.getImageData(0,0,c.width,c.height), a=d.data; for(let i=0;i<a.length;i+=4) recolor(a,i); x.putImageData(d,0,0); old.map.image=c; old.map.needsUpdate=true; }
+      if(old.map) old.map.encoding=THREE.LinearEncoding;   // same colour handling as the canvas-painted textures
+      o.material=new THREE.MeshLambertMaterial({map:old.map||null,color:old.map?'#ffffff':old.color,side:THREE.DoubleSide,alphaTest:old.alphaTest||0,transparent:!!old.transparent,opacity:old.opacity}); });
+    const t=new THREE.Group(); t.add(piv); t.userData.hasGear=hasGear; t.userData.wheels=wheels.map(w=>({name:w.name,r:w.r*k})); GLB[type]=t;
+    t.updateMatrixWorld(true); t.userData.liv=livBake(t,s.L); }
+  // ---------- airline liveries on the glTF models ----------
+  // Every vertex gets its position in aircraft space (x right, y up from the belly/wheels, z from the nose tip back to L).
+  // A side-view livery canvas is projected on the fuselage and the fin in the shader: paint covers the model's light paint
+  // (white / house colours) but not its dark details (windows, doors, cockpit), so the model keeps its detail.
+  function livBake(t,L){ const v=new THREE.Vector3(), X=[], Y=[]; let fin=-1e9;
+    t.traverse(o=>{ if(!o.isMesh) return; let g=o.geometry; if(g.attributes.lvp){ g=o.geometry=g.clone(); }
+      const P=g.attributes.position, a=new Float32Array(P.count*3);
+      for(let i=0;i<P.count;i++){ v.fromBufferAttribute(P,i).applyMatrix4(o.matrixWorld); a[i*3]=v.x; a[i*3+1]=v.y; a[i*3+2]=v.z;
+        if(v.z>L*0.17&&v.z<L*0.27){ X.push(Math.abs(v.x)); Y.push(v.y); }     // forward fuselage, ahead of wing and engines
+        if(v.z>L*0.75&&Math.abs(v.x)<0.6&&v.y>fin) fin=v.y; }
+      g.setAttribute('lvp',new THREE.BufferAttribute(a,3)); });
+    const q=(A,f)=>{ const s=A.slice().sort((x,y)=>x-y); return s[Math.min(s.length-1,Math.floor(f*s.length))]; };
+    let bel=Y.length?q(Y,0.01):0, top=Y.length?q(Y,0.99):L*0.1, hw=X.length?q(X,0.99):(top-bel)/2;
+    if(!(top>bel)){ bel=0; top=L*0.1; } if(!(fin>top)) fin=top+(top-bel)*1.5;
+    return {L,bel,top,fin,hw}; }
+  const LIVERY={};   // airline code -> painter(ctx, side helpers)
+  const navy='#1f2f5c';
+  function finBox(c,G,col){ c.fillStyle=col; c.fillRect(G.X(G.fu),0,G.W-G.X(G.fu),G.Y(G.cv+0.04)); }
+  LIVERY.THY=G=>{ const c=G.c; G.body('#ffffff'); finBox(c,G,'#c8102e');
+    const cx=G.X(G.fu+(1-G.fu)*0.58), cy=G.Y(G.cv+(1-G.cv)*0.55), r=Math.min((G.Y(G.cv)-G.Y(1))*0.24,(G.W-G.X(G.fu))*0.2);
+    c.fillStyle='#ffffff'; c.beginPath(); c.ellipse(cx,cy,r*G.ax,r,0,0,7); c.fill();
+    c.fillStyle='#c8102e'; c.beginPath(); c.ellipse(cx-r*0.1*G.ax,cy+r*0.05,r*0.62*G.ax,r*0.22,-0.5,0,7); c.fill(); c.beginPath(); c.ellipse(cx+r*0.35*G.ax,cy-r*0.35,r*0.16*G.ax,r*0.12,0,0,7); c.fill();
+    G.text('TURKISH AIRLINES',0.36,G.tv,G.th*0.9,navy,'bold'); };
+  LIVERY.TKJ=LIVERY.AJA=G=>{ const c=G.c; G.body('#ffffff'); finBox(c,G,'#14193d');
+    c.fillStyle='#e30a17'; c.beginPath(); c.moveTo(G.X(G.fu+0.03),G.Y(G.cv+0.06)); c.quadraticCurveTo(G.X(0.93),G.Y(G.cv+0.2),G.X(0.99),G.Y(0.92)); c.lineTo(G.X(0.99),G.Y(0.84)); c.quadraticCurveTo(G.X(0.9),G.Y(G.cv+0.12),G.X(G.fu+0.08),G.Y(G.cv+0.04)); c.fill();
+    G.text('AJet',0.3,G.tv,G.th*1.5,'#14193d','bold'); };
+  LIVERY.PGT=G=>{ const c=G.c; G.body('#ffffff'); finBox(c,G,'#ffffff');
+    [['#ffd200',0],['#f39200',1],['#e2001a',2],['#6c2a83',3]].forEach(([col,i])=>{ c.fillStyle=col; const a=G.fu+(1-G.fu)*(0.05+i*0.16);
+      c.beginPath(); c.moveTo(G.X(a),G.Y(G.cv)); c.lineTo(G.X(a+(1-G.fu)*0.16),G.Y(G.cv)); c.lineTo(G.X(Math.min(1,a+(1-G.fu)*0.55)),G.Y(1)); c.lineTo(G.X(Math.min(1,a+(1-G.fu)*0.39)),G.Y(1)); c.fill(); });
+    G.text('Pegasus',0.34,G.tv,G.th*1.2,'#6c2a83','bold italic'); G.band(G.bv,G.bv+(G.cv-G.bv)*0.12,0.0,1,'#ffd200'); };
+  LIVERY.SXS=G=>{ const c=G.c; G.body('#ffffff'); finBox(c,G,'#0b2a5b');
+    const cx=G.X(G.fu+(1-G.fu)*0.6), cy=G.Y(G.cv+(1-G.cv)*0.5), r=(G.Y(G.cv)-G.Y(1))*0.26; const gr=c.createRadialGradient(cx,cy,0,cx,cy,r);
+    gr.addColorStop(0,'#ffd23f'); gr.addColorStop(1,'#f7941d'); c.fillStyle=gr; c.beginPath(); c.ellipse(cx,cy,r*G.ax,r,0,0,7); c.fill();
+    G.text('SunExpress',0.34,G.tv,G.th*1.05,'#0b2a5b','bold'); G.band(G.bv,G.bv+(G.cv-G.bv)*0.16,0.25,1,'#f7941d'); };
+  LIVERY.CAI=G=>{ const c=G.c; G.body('#ffffff'); finBox(c,G,'#e0001b'); c.fillStyle='#ffffff';
+    G.text('C',G.fu+(1-G.fu)*0.6,G.cv+(1-G.cv)*0.4,(1-G.cv)*0.5,'#ffffff','bold',G.c);
+    G.text('Corendon',0.34,G.tv,G.th*1.1,'#e0001b','bold'); };
+  // general aviation (no airline): white with red / navy cheat lines and the registration (callsign) on the rear fuselage
+  LIVERY.GA=G=>{ const c=G.c; G.body('#ffffff'); finBox(c,G,'#ffffff');
+    const m=G.bv+(G.cv-G.bv)*0.42; G.band(m,m+(G.cv-G.bv)*0.08,0,1,'#c8102e'); G.band(m-(G.cv-G.bv)*0.06,m,0,1,navy);
+    c.fillStyle='#c8102e'; c.beginPath(); c.moveTo(G.X(G.fu),G.Y(G.cv+0.05)); c.lineTo(G.X(1),G.Y(0.75)); c.lineTo(G.X(1),G.Y(0.62)); c.lineTo(G.X(G.fu),G.Y(G.cv)); c.fill();
+    if(G.reg) G.text(G.reg,0.62,G.cv-(G.cv-G.bv)*0.25,(G.cv-G.bv)*0.3,navy,'bold'); };
+  const GA_TYPES={C172:1,BE40:1,GLF4:1,GLF5:1};
+  function liveryKey(type,airline,cs){ if(LIVERY[airline]) return airline; if(GA_TYPES[type]) return 'GA'; return null; }
+  function liveryTex(type,key,reg){ const B=GLB[type].userData.liv, id='liv_'+type+'_'+key+(key==='GA'?'_'+reg:'');
+    return canvasTex(id,2048,512,(c,W,H2)=>{ const H=H2/2, span=B.fin-B.bel, mpu=B.L/W, mpv=span/H;
+      for(const side of [0,1]){ c.save(); c.translate(0,side*H); c.beginPath(); c.rect(0,0,W,H); c.clip();
+        const G={c,W,H,reg,ax:mpv/mpu,X:u=>u*W,Y:v=>(1-v)*H,bv:0,cv:(B.top-B.bel)/span,fu:0.7};
+        G.tv=G.bv+(G.cv-G.bv)*0.8; G.th=(G.cv-G.bv)*0.22;
+        G.body=col=>{ c.fillStyle=col; c.fillRect(0,G.Y(G.cv+0.02),W,G.Y(0)-G.Y(G.cv+0.02)+2); };
+        G.band=(v0,v1,u0,u1,col)=>{ c.fillStyle=col; c.fillRect(G.X(u0),G.Y(v1),G.X(u1)-G.X(u0),G.Y(v0)-G.Y(v1)); };
+        // text reads normally from either side: on the right side (+x, nose to the viewer's right) it is drawn mirrored
+        G.text=(str,u,v,h,col,w)=>{ const px=h*H; c.save(); c.translate(G.X(u),G.Y(v)); c.scale(side?-1:1,1); c.scale(mpv/mpu,1);
+          c.fillStyle=col; c.font=(w||'bold')+' '+Math.round(px)+'px Arial,Helvetica,sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.fillText(str,0,0); c.restore(); };
+        LIVERY[key](G); c.restore(); } }); }
+  const livMats=new Map();
+  function livMaterial(m,tex,B){ const k=m.uuid+'|'+tex.uuid; if(livMats.has(k)) return livMats.get(k);
+    const n=m.clone(); n.onBeforeCompile=sh=>{
+      sh.uniforms.livMap={value:tex}; sh.uniforms.livB={value:new THREE.Vector4(B.L,B.bel,B.top,B.fin)}; sh.uniforms.livW={value:B.hw};
+      sh.vertexShader='attribute vec3 lvp;\nvarying vec3 vLvp;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vLvp=lvp;');
+      sh.fragmentShader='uniform sampler2D livMap;\nuniform vec4 livB;\nuniform float livW;\nvarying vec3 vLvp;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+  { float u=vLvp.z/livB.x, v=(vLvp.y-livB.y)/(livB.w-livB.y), cv=(livB.z-livB.y)/(livB.w-livB.y), ax=abs(vLvp.x);
+    float fus=step(ax,livW*1.06)*step(v,cv+0.03)*step(-0.02,v), fin=step(ax,livW*0.75)*step(cv+0.03,v)*step(0.55,u);
+    vec4 L=texture2D(livMap,vec2(clamp(u,0.0,1.0),clamp(v,0.0,1.0)*0.5+(vLvp.x>0.0?0.0:0.5)));
+    vec3 c=diffuseColor.rgb; float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b));
+    float paint=fin>0.5?1.0:smoothstep(0.30,0.45,mx)*(1.0-smoothstep(0.55,0.8,mx-mn+0.0));
+    diffuseColor.rgb=mix(c,L.rgb*(0.82+0.18*smoothstep(0.3,0.9,mx)),L.a*paint*max(fus,fin)); }`); };
+    n.customProgramCacheKey=()=>'liv'; livMats.set(k,n); return n; }
+  function applyLivery(m,type,airline,cs){ const key=liveryKey(type,airline,cs); if(!key||!GLB[type]||!GLB[type].userData.liv) return;
+    const reg=/^TC-?[A-Z]{3}$/.test(cs||'')?(cs.replace(/^TC-?/,'TC-')):(cs||'');
+    const tex=liveryTex(type,key,reg), B=GLB[type].userData.liv; if(!tex) return;
+    m.traverse(o=>{ if(o.isMesh&&o.geometry.attributes.lvp&&o.material.map) o.material=livMaterial(o.material,tex,B); }); }
 
   // ---------- vehicles ----------
   // beacon glow: additive sprite with a fixed on-screen size, so the flash reads from the tower at any zoom
@@ -208,30 +310,42 @@ const MODELS = (()=>{
       const sp=glow(c); sp.position.copy(m.position); sp.position.y+=0.2; g.add(sp); fl.push({m,on,off,sp,ph:i%2?0.5:0,rate:rate||2.2}); }); }
   function wheelsOn(g,xs,zs,r,w){ for(const z of zs) for(const x of xs){ const wh=wheel(r,w); wh.position.set(x,r,z); g.add(wh); } }
   const V={
-    fire(){ // ARFF 6x6, red, roof turret, white stripes
+    fire(){ // ARFF crash tender (Rosenbauer Panther style): long red body, sloped glazed cab, roof and bumper turrets, roller-shutter lockers, 6x6
       const g=new THREE.Group(), fl=[], red=M('#c8161d');
-      const cab=box(2.9,2.4,2.6,red); cab.position.set(0,2.0,-4.6); g.add(cab);
-      const ws=box(2.7,1.0,0.1,M(GLASS)); ws.position.set(0,2.6,-5.92); g.add(ws);
-      const bd=box(3.0,2.8,7.6,red); bd.position.set(0,2.3,0.6); g.add(bd);
-      const st=box(3.02,0.18,7.6,M(WHITE)); st.position.set(0,1.6,0.6); g.add(st);
-      const tur=cyl(0.12,0.18,2.2,8,M(GREY)); tur.position.set(0,3.6,-5.0); g.add(tur);
-      wheelsOn(g,[-1.3,1.3],[-4.3,1.2,3.4],0.7,0.6); lightBar(g,3.3,-4.2,2.4,['#0a3cff','#ff0010','#0a3cff','#ff0010'],fl,2.5);
+      const ch=box(2.9,0.7,11.2,M(DARK)); ch.position.set(0,1.05,0.2); g.add(ch);
+      const cab=box(2.95,2.3,3.0,red); cab.position.set(0,2.35,-4.2); g.add(cab);
+      const ws=box(2.8,1.25,0.12,M(GLASS)); ws.position.set(0,2.85,-5.72); ws.rotation.x=-0.28; g.add(ws);
+      for(const sd of [-1,1]){ const sw=box(0.06,1.0,2.2,M(GLASS)); sw.position.set(sd*1.49,2.9,-4.2); g.add(sw); }
+      const bd=box(3.0,2.75,7.8,red); bd.position.set(0,2.55,1.65); g.add(bd);
+      for(const sd of [-1,1]) for(let i=0;i<4;i++){ const sh=box(0.04,1.7,1.6,M('#b8bec4')); sh.position.set(sd*1.52,2.45,-1.3+i*1.95); g.add(sh); }
+      const st=box(3.04,0.22,11,M('#f5d300')); st.position.set(0,1.45,0.2); g.add(st);
+      const tur=cyl(0.16,0.22,2.4,8,M(GREY)); tur.position.set(0,4.15,-4.3); tur.rotation.x=0.15; g.add(tur);
+      const tb=box(0.9,0.5,0.9,M(GREY)); tb.position.set(0,3.75,-3.9); g.add(tb);
+      const bt=cyl(0.1,0.14,1.4,8,M(GREY)); bt.position.set(0,1.0,-6.3); g.add(bt);
+      const lad=box(0.6,0.12,6,M(GREY)); lad.position.set(0.9,3.98,1.6); g.add(lad);
+      wheelsOn(g,[-1.3,1.3],[-3.9,1.3,3.6],0.72,0.62); lightBar(g,3.62,-4.4,2.4,['#0a3cff','#ff0010','#0a3cff','#ff0010'],fl,2.5);
       g.userData={flashers:fl,lights:{}}; return g; },
-    police(){ // electric SUV, white/blue, blue-red bar
+    police(){ // airport police SUV: white with navy/blue band and POLİS lettering, blue-red bar
       const g=new THREE.Group(), fl=[];
-      const b=box(1.9,0.9,4.6,M(WHITE)); b.position.y=0.85; g.add(b);
-      const up=box(1.75,0.65,2.6,M(WHITE)); up.position.set(0,1.6,0.2); g.add(up);
-      const gl=box(1.77,0.45,2.62,M(GLASS)); gl.position.set(0,1.62,0.2); g.add(gl);
-      const bl=box(1.92,0.32,3.0,M('#1f4fc2')); bl.position.set(0,0.85,0.3); g.add(bl);
-      wheelsOn(g,[-0.85,0.85],[-1.45,1.45],0.38,0.3); lightBar(g,2.0,0.1,1.2,['#0a3cff','#ff0010'],fl,3);
+      const side=canvasTex('polis_side',512,128,(c,W,H)=>{ c.fillStyle='#f4f5f6'; c.fillRect(0,0,W,H); c.fillStyle='#14306e'; c.fillRect(0,H*0.45,W,H*0.28); c.fillStyle='#2a6fd6'; c.fillRect(0,H*0.73,W,H*0.07);
+        c.fillStyle='#ffffff'; c.font='bold 40px Arial'; c.textAlign='center'; c.textBaseline='middle'; c.fillText('POLİS',W*0.5,H*0.6); });
+      const sm=new THREE.MeshLambertMaterial({map:side});
+      const b=new THREE.Mesh(new THREE.BoxGeometry(1.9,0.95,4.7),[sm,sm,M(WHITE),M(DARK),M(WHITE),M(WHITE)]); b.position.y=0.85; g.add(b);
+      const up=box(1.78,0.7,2.7,M(WHITE)); up.position.set(0,1.65,0.25); g.add(up);
+      const gl=box(1.8,0.48,2.72,M(GLASS)); gl.position.set(0,1.67,0.25); g.add(gl);
+      const hood=box(1.92,0.06,1.3,M('#14306e')); hood.position.set(0,1.34,-1.75); g.add(hood);
+      wheelsOn(g,[-0.85,0.85],[-1.5,1.5],0.4,0.3); lightBar(g,2.08,0.0,1.3,['#0a3cff','#ff0010'],fl,3);
       g.userData={flashers:fl,lights:{}}; return g; },
-    ambulance(){ // high-roof van, white with red band
+    ambulance(){ // 112 ambulance van: white, red/yellow battenburg band, AMBULANS on the front, high roof
       const g=new THREE.Group(), fl=[];
-      const b=box(2.0,2.4,5.6,M(WHITE)); b.position.set(0,1.55,0.3); g.add(b);
-      const hood=box(1.9,0.9,0.9,M(WHITE)); hood.position.set(0,0.85,-2.85); g.add(hood);
-      const ws=box(1.8,0.7,0.1,M(GLASS)); ws.position.set(0,1.75,-2.48); g.add(ws);
-      const rb=box(2.02,0.3,5.6,M('#d81f26')); rb.position.set(0,1.2,0.3); g.add(rb);
-      wheelsOn(g,[-0.9,0.9],[-2.0,1.9],0.38,0.3); lightBar(g,2.85,-2.1,1.4,['#0a3cff','#ff0010','#0a3cff'],fl,3);
+      const side=canvasTex('amb_side',512,256,(c,W,H)=>{ c.fillStyle='#f6f6f4'; c.fillRect(0,0,W,H); for(let i=0;i<16;i++){ c.fillStyle=i%2?'#e01b22':'#ffd400'; c.fillRect(i*W/16,H*0.52,W/16,H*0.16); }
+        c.fillStyle='#e01b22'; c.font='bold 56px Arial'; c.textAlign='center'; c.fillText('112',W*0.7,H*0.4); c.fillStyle='#1c4aa8'; c.font='bold 30px Arial'; c.fillText('ACİL',W*0.3,H*0.4); });
+      const front=canvasTex('amb_front',256,128,(c,W,H)=>{ c.fillStyle='#f6f6f4'; c.fillRect(0,0,W,H); c.save(); c.translate(W,0); c.scale(-1,1); c.fillStyle='#e01b22'; c.font='bold 44px Arial'; c.textAlign='center'; c.fillText('AMBULANS',W/2,H*0.6); c.restore(); });
+      const sm=new THREE.MeshLambertMaterial({map:side}), fm=new THREE.MeshLambertMaterial({map:front});
+      const b=new THREE.Mesh(new THREE.BoxGeometry(2.05,2.5,5.0),[sm,sm,M(WHITE),M(DARK),M(WHITE),M(WHITE)]); b.position.set(0,1.6,0.6); g.add(b);
+      const hood=new THREE.Mesh(new THREE.BoxGeometry(1.95,0.95,1.1),[M(WHITE),M(WHITE),fm,M(DARK),M(WHITE),M(WHITE)]); hood.position.set(0,0.95,-2.45); g.add(hood);
+      const ws=box(1.85,0.8,0.1,M(GLASS)); ws.position.set(0,1.85,-1.92); ws.rotation.x=-0.35; g.add(ws);
+      wheelsOn(g,[-0.92,0.92],[-2.1,2.0],0.4,0.3); lightBar(g,2.95,-1.6,1.5,['#0a3cff','#ff0010','#0a3cff'],fl,3);
       g.userData={flashers:fl,lights:{}}; return g; },
     follow(){ // yellow pickup with FOLLOW ME board and amber beacons
       const g=new THREE.Group(), fl=[], y=M('#f2c230');
@@ -263,15 +377,78 @@ const MODELS = (()=>{
       const fl=[]; lightBar(g,2.95,-3.6,0.5,['#ff9a00'],fl,1.5);
       g.userData={flashers:fl,lights:{}}; return g; },
   };
+  // towbarless pushback tug (TLD/Goldhofer style): low yellow chassis, side cab, nose-wheel cradle at the front.
+  // Origin = cradle centre (where the aircraft nose wheel sits); the tug body extends toward +z behind it.
+  // towbarless pushback tug (Goldhofer AST / TLD TPX class, as used on the LTAC apron): low yellow body, U-shaped frame open at
+  // the rear where the nose wheel is clamped and lifted, low side cab, four big wheels. Origin = centre of the cradle (nose wheel).
+  function tug(){ const g=new THREE.Group(), fl=[], y=M('#f2b705'), yd=M('#d79f00'), blk=M(DARK), grey=M('#4a4f55'), steel=M('#9aa1a8');
+    const chev=canvasTex('tug_chev',256,64,(c,W,H)=>{ c.fillStyle='#f2b705'; c.fillRect(0,0,W,H); c.fillStyle='#16181b';
+      for(let x=-H;x<W+H;x+=48){ c.beginPath(); c.moveTo(x,H); c.lineTo(x+24,H); c.lineTo(x+24+H,0); c.lineTo(x+H,0); c.fill(); } });
+    const CH=chev?new THREE.MeshLambertMaterial({map:chev}):y;
+    const logo=canvasTex('tug_side',512,128,(c,W,H)=>{ c.fillStyle='#f2b705'; c.fillRect(0,0,W,H); c.fillStyle='#16181b'; c.fillRect(0,H*0.78,W,H*0.12);
+      c.font='bold 46px Arial'; c.textBaseline='middle'; c.fillText('PUSHBACK',24,H*0.4); c.fillStyle='#c8102e'; c.fillRect(W-150,H*0.18,110,H*0.42); c.fillStyle='#fff'; c.font='bold 34px Arial'; c.fillText('TGS',W-128,H*0.4); });
+    const SD=logo?new THREE.MeshLambertMaterial({map:logo}):y;
+    // side beams of the U-frame around the cradle (open towards -z, the aircraft side)
+    for(const sd of [-1,1]){ const b=new THREE.Mesh(new THREE.BoxGeometry(0.75,0.95,3.4),[y,y,y,blk,y,CH]); b.position.set(sd*1.42,0.78,-0.1); g.add(b);
+      const fe=box(0.8,0.12,1.9,blk); fe.position.set(sd*1.42,1.32,-0.6); g.add(fe); }
+    // main body: lower hull, upper deck with sloped front, chevron bumper at the cradle end of the body
+    const hull=new THREE.Mesh(new THREE.BoxGeometry(3.6,0.95,5.9),[SD,SD,y,blk,y,y]); hull.position.set(0,0.82,4.55); g.add(hull);
+    const deck=box(3.5,0.35,4.2,yd); deck.position.set(-0.25,1.45,5.2); g.add(deck);
+    const nose=box(3.5,0.5,1.0,y); nose.position.set(0,1.05,7.35); nose.rotation.x=-0.45; g.add(nose);
+    const bump=box(3.7,0.4,0.35,blk); bump.position.set(0,0.62,7.75); g.add(bump);
+    const rb=new THREE.Mesh(new THREE.BoxGeometry(3.62,0.5,0.12),CH); rb.position.set(0,1.0,1.58); g.add(rb);
+    // engine grille and exhaust on the deck, handrail, steps
+    for(let k=0;k<6;k++){ const gr=box(1.6,0.05,0.12,blk); gr.position.set(-0.7,1.64,4.0+k*0.35); g.add(gr); }
+    const ex=cyl(0.07,0.07,0.9,8,grey); ex.rotation.x=0; ex.geometry.rotateX(Math.PI/2); ex.position.set(-1.55,2.0,6.6); g.add(ex);
+    const hr=box(0.05,0.05,1.8,steel); hr.position.set(1.75,2.05,3.9); g.add(hr);
+    for(const z of [3.1,4.7]){ const p=box(0.05,0.5,0.05,steel); p.position.set(1.75,1.8,z); g.add(p); }
+    const step=box(0.5,0.06,0.5,blk); step.position.set(1.95,0.55,4.0); g.add(step);
+    // low side cab (operator faces the aircraft when pushing)
+    const cab=new THREE.Group(); cab.position.set(1.05,1.62,5.6); g.add(cab);
+    const cb=box(1.4,0.55,1.9,y); cb.position.set(0,0.27,0); cab.add(cb);
+    const glass=box(1.36,0.85,1.8,M(GLASS)); glass.position.set(0,0.98,0); cab.add(glass);
+    for(const [px,pz] of [[-0.68,-0.92],[0.68,-0.92],[-0.68,0.92],[0.68,0.92]]){ const pl=box(0.07,0.88,0.07,blk); pl.position.set(px,0.98,pz); cab.add(pl); }
+    const roof=box(1.5,0.12,2.0,y); roof.position.set(0,1.47,0); cab.add(roof);
+    const seat=box(0.5,0.5,0.5,grey); seat.position.set(0,0.7,0.3); cab.add(seat);
+    const mir=box(0.05,0.25,0.35,blk); mir.position.set(0.85,1.15,-0.9); cab.add(mir);
+    // cradle: black base plate, wheel clamp paddles, lifting ramp and hydraulic rams
+    const cr=box(2.0,0.22,1.9,blk); cr.position.set(0,0.3,0); g.add(cr);
+    for(const sd of [-1,1]){ const cl=box(0.18,0.55,1.0,grey); cl.position.set(sd*0.78,0.65,0.15); g.add(cl);
+      const ram=cyl(0.09,0.09,1.4,8,steel); ram.position.set(sd*0.9,0.75,1.0); ram.rotation.x=0.35; g.add(ram); }
+    const ramp=box(1.9,0.1,0.8,grey); ramp.position.set(0,0.22,-1.25); ramp.rotation.x=0.2; g.add(ramp);
+    const gate=box(1.7,0.4,0.15,grey); gate.position.set(0,0.62,1.02); g.add(gate);
+    // four big wheels with yellow hubs; the rear pair sits beside the cradle in the U-frame
+    const W=[]; for(const [z,r] of [[-0.9,0.6],[6.2,0.62]]) for(const sd of [-1,1]){ const wg=new THREE.Group(); wg.position.set(sd*1.55,r,z);
+      const t=wheel(r,0.55); wg.add(t); const hub=cyl(r*0.45,r*0.45,0.58,10,y); hub.geometry.rotateY(Math.PI/2); wg.add(hub); g.add(wg); W.push({n:wg,r}); }
+    // lights: amber beacon on the cab roof, headlights, red tail lights
+    lightBar(g,3.2,5.6,0.35,['#ff9a00'],fl,1.6); fl.forEach(f=>{ f.m.position.x=1.05; if(f.sp) f.sp.position.x=1.05; });
+    for(const sd of [-1,1]){ const hl=box(0.35,0.18,0.06,M('#fff6d0',true)); hl.position.set(sd*1.3,0.98,7.82); g.add(hl);
+      const tl=box(0.3,0.15,0.06,M('#d01020',true)); tl.position.set(sd*1.42,1.1,-1.82); g.add(tl); }
+    g.userData={flashers:fl,lights:{},tugWheels:W}; return g; }
   const VTYPE={'Fire truck':'fire','Police':'police','Ambulance':'ambulance','Follow-me':'follow','Passenger bus':'bus','Catering truck':'catering'};
-  function vehicle(type){ const f=V[VTYPE[type]]||V.follow; return f(); }
+  // real vehicle models (glTF): the file's front axis is turned to -z, the model is scaled to the vehicle's real length,
+  // centred and set on the ground; the beacons of the hand-made model are kept on top of it
+  const VGLB={}, VLEN={'Fire truck':12,'Police':4.6,'Ambulance':6.5,'Follow-me':4.4,'Passenger bus':13.8,'Catering truck':9};
+  function useVehGLB(type,root,axis){
+    const piv=new THREE.Group(); piv.add(root); piv.rotation.y={'+x':Math.PI/2,'-x':-Math.PI/2,'+z':Math.PI,'-z':0}[axis]||0; piv.updateMatrixWorld(true);
+    const box=new THREE.Box3().setFromObject(piv), k=(VLEN[type]||6)/(box.max.z-box.min.z);
+    piv.scale.setScalar(k); piv.position.set(-(box.min.x+box.max.x)/2*k,-box.min.y*k,-(box.min.z+box.max.z)/2*k);
+    root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material; if(old.map) old.map.encoding=THREE.LinearEncoding;
+      o.material=new THREE.MeshLambertMaterial({map:old.map||null,color:old.map?'#ffffff':old.color,side:THREE.DoubleSide,alphaTest:old.alphaTest||0,transparent:!!old.transparent,opacity:old.opacity}); });
+    const t=new THREE.Group(); t.add(piv); t.userData.h=(box.max.y-box.min.y)*k; VGLB[type]=t; }
+  function vehicle(type){ const f=V[VTYPE[type]]||V.follow, g=f(); const T=VGLB[type]; if(!T) return g;
+    // keep only the beacons (and their glow) of the hand-made vehicle, lifted to the roof of the real model
+    const keep=new Set(); for(const fl of g.userData.flashers||[]){ keep.add(fl.m); if(fl.sp) keep.add(fl.sp); }
+    const top=Math.max(...[...keep].map(o=>o.position.y)); const dy=T.userData.h+0.15-top+0.2;
+    for(const c of [...g.children]) if(!keep.has(c)) g.remove(c); else { c.position.y+=dy; c.position.z*=0.6; }
+    g.add(T.clone()); return g; }
   // flasher animation: call every frame with time in seconds
   function animate(g,t,state){
     const u=g.userData; if(!u) return;
     (u.flashers||[]).forEach(f=>{ const on=((t*f.rate+f.ph)%1)<0.45; f.m.material=on?f.on:f.off; if(f.sp) f.sp.visible=on; });
     if(u.props&&u.props.length){ const sp=state&&state.eng?(state.ias>5?40:25):0; u.props.forEach(p=>p.rotation.z+=sp*0.016); }
   }
-  return { aircraft, vehicle, animate, SPEC:S, VTYPE };
+  return { _GLB:GLB, aircraft, vehicle, tug, animate, useGLB, useVehGLB, hasVehGLB:t=>!!VGLB[t], hasGLB:t=>!!GLB[t], SPEC:S, VTYPE };
 })();
 // ---------- fire effect for a crash (GND-05) ----------
 MODELS.fire=function(size){ const g=new THREE.Group(), k=size||1, parts=[];

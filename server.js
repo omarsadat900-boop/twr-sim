@@ -5,7 +5,7 @@ const http=require('http'), fs=require('fs'), path=require('path'), {WebSocketSe
 const AUTH=require('./auth');
 const PORT=process.env.PORT||8080, ADMIN_KEY=process.env.ADMIN_KEY||'';
 const PUB=path.join(__dirname,'public');
-const TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript','.json':'application/json','.png':'image/png','.css':'text/css'};
+const TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript','.json':'application/json','.png':'image/png','.glb':'model/gltf-binary','.txt':'text/plain; charset=utf-8','.css':'text/css'};
 
 const json=(res,code,o,h)=>{ res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store',...h}); res.end(JSON.stringify(o)); };
 const me=s=>s?{email:s.email,name:s.name,owner:s.owner}:null;
