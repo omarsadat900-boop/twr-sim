@@ -286,7 +286,7 @@ const sky=(()=>{ const g=new THREE.SphereGeometry(70000,32,16);
 // terrain around the aerodrome: real elevation (data/terrain.json, AWS Terrain Tiles / SRTM), 120 x 120 km, denser near the
 // field. Heights are relative to the aerodrome (3125 ft); inside the aerodrome surface it stays just under the ground texture and
 // blends to the real hills over 1.5 km. Unlit, with its own hill shading, so it matches the aerodrome ground colour.
-const TERR=__TERRAIN__;
+const TERR=__TERRAIN__, GROUND=__GROUND__;
 function terrainMesh(T,X0,X1,Y0,Y1){
   const n=T.n, b=atob(T.h), u8=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u8[i]=b.charCodeAt(i); const H=new Int16Array(u8.buffer);
   const E0=DATA.elev_ft*0.3048, ax=[]; for(let i=0;i<n;i++){ const t=-1+2*i/(n-1); ax.push(Math.sign(t)*T.r*Math.pow(Math.abs(t),T.p)); }
@@ -307,7 +307,36 @@ function terrainMesh(T,X0,X1,Y0,Y1){
     col[k*3]=c.r; col[k*3+1]=c.g; col[k*3+2]=c.b; }
   const idx=[]; for(let j=0;j<n-1;j++) for(let i=0;i<n-1;i++){ const a=j*n+i, b2=a+1, c2=a+n, d2=c2+1; idx.push(a,b2,c2, b2,d2,c2); }
   const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3)); g.setAttribute('color',new THREE.BufferAttribute(col,3)); g.setIndex(idx);
-  const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({vertexColors:true,color:'#ffffff'})); scene.add(m); NIGHT_MATS.push(m.material); return m; }
+  const mat=new THREE.MeshBasicMaterial({vertexColors:true,color:'#ffffff'}); const m=new THREE.Mesh(g,mat); scene.add(m); NIGHT_MATS.push(mat);
+  if(GROUND&&GROUND.tex){ const [rx0,rx1,ry0,ry1]=GROUND.texRect, uv=new Float32Array(n*n*2), edge=(u,v)=>sm(0,0.05,Math.min(u,1-u,v,1-v));
+    for(let k=0;k<n*n;k++){ const u=(pos[k*3]-rx0)/(rx1-rx0), v=(-pos[k*3+2]-ry0)/(ry1-ry0); uv[k*2]=u; uv[k*2+1]=v; }
+    g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+    const im=new Image(); im.onload=()=>{ const cv=document.createElement('canvas'); cv.width=im.width; cv.height=im.height; const x=cv.getContext('2d'); x.filter='saturate(0.85) brightness(1.06) contrast(1.0)'; x.drawImage(im,0,0);
+      const t=new THREE.CanvasTexture(cv); t.anisotropy=renderer.capabilities.getMaxAnisotropy(); t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;
+      // inside the image: vertex colour = hill shade only, the image gives the colour; it fades into the vertex colours at its edges
+      for(let k=0;k<n*n;k++){ const w=edge(uv[k*2],uv[k*2+1]); if(w<=0) continue; const i=k%n, j=(k/n)|0, i0=Math.max(0,i-1), i1=Math.min(n-1,i+1), j0=Math.max(0,j-1), j1=Math.min(n-1,j+1);
+        const dx=(hh[j*n+i1]-hh[j*n+i0])/((ax[i1]-ax[i0])||1), dy=(hh[j1*n+i]-hh[j0*n+i])/((ax[j1]-ax[j0])||1), nn=[-dx,1,dy], nl=Math.hypot(...nn);
+        const sh=Math.max(0.6,Math.min(1.3,((nn[0]*Ls[0]+nn[1]*Ls[1]+nn[2]*Ls[2])/nl)/(Ls[1]/Ll)/Ll)); for(let c3=0;c3<3;c3++) col[k*3+c3]=col[k*3+c3]*(1-w)+sh*w; }
+      g.attributes.color.needsUpdate=true; mat.map=t;
+      // fine grass/soil detail (tiled every ~30 m) so the 10 m image doesn't look blurred close to the tower
+      const dc=document.createElement('canvas'); dc.width=dc.height=256; const dx2=dc.getContext('2d'); const id=dx2.createImageData(256,256); let sd=3;
+      for(let q=0;q<256*256;q++){ sd=(sd*16807)%2147483647; const v=200+((sd>>8)%56); id.data[q*4]=id.data[q*4+1]=id.data[q*4+2]=v; id.data[q*4+3]=255; } dx2.putImageData(id,0,0);
+      dx2.globalAlpha=0.18; for(let q=0;q<900;q++){ sd=(sd*16807)%2147483647; dx2.fillStyle=(sd%2)?'#000':'#fff'; dx2.beginPath(); dx2.arc(sd%256,(sd>>9)%256,1+(sd>>4)%5,0,7); dx2.fill(); }
+      const dt=new THREE.CanvasTexture(dc); dt.wrapS=dt.wrapT=THREE.RepeatWrapping; dt.anisotropy=renderer.capabilities.getMaxAnisotropy();
+      mat.onBeforeCompile=sh=>{ sh.uniforms.detail={value:dt}; sh.fragmentShader='uniform sampler2D detail;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#ifdef USE_MAP
+  { vec4 tx=texture2D(map,vUv); float w=smoothstep(0.0,0.05,min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y))); float dd=texture2D(detail,vUv*400.0).r*1.12;
+    diffuseColor.rgb*=mix(vec3(1.0),tx.rgb*mix(1.0,dd,0.6),w); }
+#endif`); };
+      mat.needsUpdate=true; }; im.src='data:image/jpeg;base64,'+GROUND.tex; }
+  if(GROUND&&GROUND.terr){ const shade=new Float32Array(n*n); for(let k=0;k<n*n;k++){ const i=k%n, j=(k/n)|0, i0=Math.max(0,i-1), i1=Math.min(n-1,i+1), j0=Math.max(0,j-1), j1=Math.min(n-1,j+1);
+      const dx=(hh[j*n+i1]-hh[j*n+i0])/((ax[i1]-ax[i0])||1), dy=(hh[j1*n+i]-hh[j0*n+i])/((ax[j1]-ax[j0])||1), nn=[-dx,1,dy], nl=Math.hypot(...nn);
+      shade[k]=Math.max(0.6,Math.min(1.3,((nn[0]*Ls[0]+nn[1]*Ls[1]+nn[2]*Ls[2])/nl)/(Ls[1]/Ll)/Ll)); }
+    const im=new Image(); im.onload=()=>{ const cv=document.createElement('canvas'); cv.width=n; cv.height=n; const x=cv.getContext('2d'); x.drawImage(im,0,0); const px=x.getImageData(0,0,n,n).data;
+      for(let k=0;k<n*n;k++){ const al=px[k*4+3]/255; if(!al) continue; const X=pos[k*3], Y=-pos[k*3+2], r=Math.max(Math.abs(X-T.cx),Math.abs(Y-T.cy)), w=al*(1-sm(20000,26000,r));
+        const L3=(px[k*4]+px[k*4+1]+px[k*4+2])/765, s2=[px[k*4],px[k*4+1],px[k*4+2]].map(v=>Math.min(0.78,(v/255*0.7+L3*0.3)*0.86)*shade[k]);
+        for(let c3=0;c3<3;c3++) col[k*3+c3]=col[k*3+c3]*(1-w)+s2[c3]*w; }
+      g.attributes.color.needsUpdate=true; }; im.src='data:image/png;base64,'+GROUND.terr; }
+  return m; }
 
 function rwyGeom(r){ const a=r.thr[r.ends[0]].xy, b=r.thr[r.ends[1]].xy; const L=Math.hypot(b[0]-a[0],b[1]-a[1]);
   const u=[(b[0]-a[0])/L,(b[1]-a[1])/L]; return {a,b,L,u,n:[-u[1],u[0]]}; }
@@ -335,11 +364,12 @@ const X0=-450, X1=2650, Y0=-700, Y1=3450, R=1;
   const c=document.createElement('canvas'); c.width=TW; c.height=TH; const g=c.getContext('2d');
   const P=p=>[(p[0]-X0)/R,(Y1-p[1])/R];
   const poly=pts=>{ g.beginPath(); pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); };
-  g.fillStyle='#8f8462'; g.fillRect(0,0,TW,TH);
+  // with the satellite image (GROUND) the grass is left transparent: the real ground (Sentinel-2) shows through from a plane below
+  if(!GROUND){ g.fillStyle='#8f8462'; g.fillRect(0,0,TW,TH); }
   let seed=7; const rnd=()=>{ seed=(seed*16807)%2147483647; return seed/2147483647; };
-  for(let i=0;i<6000;i++){ const x=rnd()*TW, y=rnd()*TH, r=15+rnd()*70; g.fillStyle=`rgba(${rnd()<.5?'90,84,58':'160,150,114'},${0.02+rnd()*0.04})`; g.beginPath(); g.ellipse(x,y,r,r*(0.5+rnd()),rnd()*3,0,7); g.fill(); }
+  if(!GROUND) for(let i=0;i<6000;i++){ const x=rnd()*TW, y=rnd()*TH, r=15+rnd()*70; g.fillStyle=`rgba(${rnd()<.5?'90,84,58':'160,150,114'},${0.02+rnd()*0.04})`; g.beginPath(); g.ellipse(x,y,r,r*(0.5+rnd()),rnd()*3,0,7); g.fill(); }
   g.fillStyle='#a3a29c'; for(const p of DATA.pavement){ poly(p); g.fill(); }
-  g.fillStyle='#8f8462'; for(const p of DATA.holes){ poly(p); g.fill(); }
+  if(GROUND){ g.save(); g.globalCompositeOperation='destination-out'; g.fillStyle='#000'; for(const p of DATA.holes){ poly(p); g.fill(); } g.restore(); } else { g.fillStyle='#8f8462'; for(const p of DATA.holes){ poly(p); g.fill(); } }
   g.strokeStyle='#a3a29c'; g.lineJoin='round';
   g.lineCap='round'; for(const e of DATA.taxi.edges){ if(e.kind==='runway') continue; g.beginPath(); e.pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.lineWidth=(e.kind==='leadin'?16:23)*TWYW/R; g.stroke(); } g.lineCap='butt';
   for(const l of (DATA.pave_lines||[])){ g.beginPath(); l.pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.lineWidth=l.w*TWYW/R; g.stroke(); }
@@ -361,16 +391,12 @@ const X0=-450, X1=2650, Y0=-700, Y1=3450, R=1;
   // landside: roads (asphalt, white edge lines) and the car park footprint
   const road=(pts,w)=>{ g.lineJoin='round'; g.lineCap='round'; g.beginPath(); pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); });
     g.strokeStyle='#e8e8e4'; g.lineWidth=(w+1.2)/R; g.stroke(); g.strokeStyle='#5f6266'; g.lineWidth=w/R; g.stroke(); g.setLineDash([3/R,6/R]); g.strokeStyle='#d8d8d0'; g.lineWidth=0.3/R; g.stroke(); g.setLineDash([]); };
-  { // landside lawns between the kerb and the main road (green, as in the aerial photos), with darker tree clumps
-    const N=T4P.length-1, L=[]; for(let i=0;i<=N;i+=4) L.push(t4At(i,134)); const M=T4.roads.main.slice().reverse(); const pts=L.concat([[1300,140],[1310,40]],M,[[600,-230],[470,-130]]);
-    g.fillStyle='#7c8a50'; poly(pts); g.fill();
-    let sd=5; const rr=()=>{ sd=(sd*16807)%2147483647; return sd/2147483647; };
-    g.save(); poly(pts); g.clip(); for(let k=0;k<420;k++){ const x=480+rr()*820, y=-230+rr()*370, r=2+rr()*4; const [px,py]=P([x,y]); g.fillStyle=rr()<0.5?'rgba(62,82,40,0.75)':'rgba(96,112,62,0.6)'; g.beginPath(); g.arc(px,py,r/R,0,7); g.fill(); } g.restore(); }
   road(T4.roads.main,22); road(T4.roads.front,16); road(T4.roads.loopR,10); road(T4.roads.loopW,10);
   g.fillStyle='#6f7272'; poly(T4.park); g.fill();
   const tex=new THREE.CanvasTexture(c); tex.anisotropy=renderer.capabilities.getMaxAnisotropy(); tex.minFilter=THREE.LinearMipmapLinearFilter;
   const geo=new THREE.PlaneGeometry(X1-X0,Y1-Y0); geo.rotateX(-Math.PI/2);
-  const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:tex})); m.position.set((X0+X1)/2,0,-(Y0+Y1)/2); scene.add(m); NIGHT_MATS.push(m.material);
+  const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:tex,alphaTest:GROUND?0.5:0})); m.position.set((X0+X1)/2,0,-(Y0+Y1)/2); scene.add(m); NIGHT_MATS.push(m.material);
+  // the grass is transparent here: the terrain below (draped with the Sentinel-2 image) shows the real ground
   if(TERR) terrainMesh(TERR,X0,X1,Y0,Y1); else { const g2=new THREE.PlaneGeometry(2*22*NM,2*22*NM); g2.rotateX(-Math.PI/2); const p=new THREE.Mesh(g2,new THREE.MeshBasicMaterial({color:'#8c8162'})); p.position.set(TOWER.x,-0.6,-TOWER.y); scene.add(p); NIGHT_MATS.push(p.material); }
 }
 
