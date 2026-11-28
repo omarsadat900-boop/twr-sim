@@ -64,8 +64,18 @@ async function verifyGoogle(token){
 }
 
 // ---------- approvals ----------
-// grants: email -> {role, conns, exp}. A guest's grant lasts while they are connected, plus a short grace after.
-const grants=new Map();
+// grants: email -> {role, conns, exp, perm}. A guest's grant lasts while they are connected, plus a short grace after.
+// perm = {talk, control}: talk = may use PTT/phone; control = (pilot) may change traffic and weather, otherwise watch only.
+// The last permissions an owner gave someone are remembered (until the server restarts) and offered again next time.
+const grants=new Map(), remembered=new Map();
+const normPerm=p=>({talk:!(p&&p.talk===false),control:!(p&&p.control===false)});
+const lastPerm=email=>remembered.get(email)||{talk:true,control:true};
+function permOf(email){ const g=grants.get(email); return g?g.perm:lastPerm(email); }
+function setPerm(email,patch){
+  const p={...permOf(email),...patch}; remembered.set(email,p);
+  const g=grants.get(email); if(g) g.perm=p;
+  gates.forEach(x=>{ if(x.s.email===email&&!x.s.owner) gsend(x,{t:'perm',perm:p}); });
+  return p; }
 function grantOk(email,role){
   const g=grants.get(email);
   if(!g) return false;
@@ -76,7 +86,7 @@ function grantUse(email){ const g=grants.get(email); if(g) g.conns++; return g; 
 function grantDrop(email){ const g=grants.get(email); if(!g) return; g.conns=Math.max(0,g.conns-1); if(!g.conns) g.exp=Date.now()+GRANT_GRACE_MS; }
 
 // gates: the /gate socket on every signed-in page. Owners get the approve/deny cards there; guests ask and wait there.
-const gates=new Set(), requests=new Map(); let nextReq=1, ownerInGame=()=>false;
+const gates=new Set(), requests=new Map(); let nextReq=1, ownerInGame=()=>false, onOwnerMsg=()=>{}, people=()=>[];
 const gsend=(g,m)=>{ try{ g.ws.readyState===1&&g.ws.send(JSON.stringify(m)); }catch(e){} };
 const ownerGates=()=>[...gates].filter(g=>g.s.owner);
 const ownerOnline=()=>ownerGates().length>0||ownerInGame();
@@ -90,7 +100,8 @@ function closeRequest(r,guestMsg,ownerMsg){
 function gateConnection(ws,s){
   const g={ws,s}; gates.add(g);
   gsend(g,{t:'hi',owner:s.owner,name:s.name});
-  if(s.owner) requests.forEach(r=>gsend(g,{t:'ask',rid:r.id,name:r.name,email:r.email,role:r.role}));
+  if(s.owner){ requests.forEach(r=>gsend(g,{t:'ask',rid:r.id,name:r.name,email:r.email,role:r.role,perm:lastPerm(r.email)})); gsend(g,{t:'people',list:people()}); }
+  else if(grants.has(s.email)) gsend(g,{t:'perm',perm:grants.get(s.email).perm});
   ws.on('message',raw=>{
     let m; try{ m=JSON.parse(raw); }catch(e){ return; }
     if(m.t==='request'&&!s.owner){
@@ -100,15 +111,17 @@ function gateConnection(ws,s){
       const r={id:String(nextReq++),gate:g,email:s.email,name:s.name,role};
       r.timer=setTimeout(()=>closeRequest(r,{t:'timeout'},{why:'timeout'}),REQUEST_MS);
       requests.set(r.id,r);
-      toOwners({t:'ask',rid:r.id,name:r.name,email:r.email,role});
+      toOwners({t:'ask',rid:r.id,name:r.name,email:r.email,role,perm:lastPerm(r.email)});
       gsend(g,{t:'waiting'});
     }
     if(m.t==='cancel') requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
     if(m.t==='answer'&&s.owner){
       const r=requests.get(String(m.rid)); if(!r) return;
-      if(m.ok){ grants.set(r.email,{role:r.role,conns:0,exp:Date.now()+GRANT_LOAD_MS}); closeRequest(r,{t:'granted',role:r.role,by:s.name},{ok:true,by:s.name}); }
+      if(m.ok){ const perm=normPerm(m.perm); remembered.set(r.email,perm);
+        grants.set(r.email,{role:r.role,conns:0,exp:Date.now()+GRANT_LOAD_MS,perm}); closeRequest(r,{t:'granted',role:r.role,by:s.name},{ok:true,by:s.name}); }
       else closeRequest(r,{t:'denied',by:s.name},{ok:false,by:s.name});
     }
+    if(m.t==='admin'&&s.owner) onOwnerMsg(m,s);
   });
   ws.on('close',()=>{ gates.delete(g);
     requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
@@ -118,4 +131,5 @@ function gateConnection(ws,s){
 function revoke(email){ grants.delete(email); gates.forEach(g=>{ if(g.s.email===email&&!g.s.owner) gsend(g,{t:'ended'}); }); }
 
 module.exports={ENABLED,CLIENT_ID,OWNERS,isOwner,session,makeCookie,clearCookie,isSecure,verifyGoogle,
-  grantOk,grantUse,grantDrop,gateConnection,revoke,setOwnerInGame:f=>ownerInGame=f};
+  grantOk,grantUse,grantDrop,gateConnection,revoke,permOf,setPerm,toOwners,
+  setOwnerInGame:f=>ownerInGame=f, setOwnerHandler:f=>onOwnerMsg=f, setPeople:f=>people=f};

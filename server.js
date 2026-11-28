@@ -50,12 +50,30 @@ const floor={radio:null,phone:null};
 let lastState={wx:null,traffic:{}}, nextId=1;
 const send=(c,m)=>{ try{ c.ws.readyState===1&&c.ws.send(JSON.stringify(m)); }catch(e){} };
 const all=(m,except)=>clients.forEach(c=>{ if(c!==except) send(c,m); });
-const peerList=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,admin:c.admin,canTalk:c.canTalk,muted:c.muted}));
-const pushPeers=()=>all({t:'peers',peers:peerList(),floor});
+const peerList=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,admin:c.admin,canTalk:c.canTalk,canControl:c.canControl,muted:c.muted}));
+// owners' permission panel: same list plus e-mail and owner flag (only sent to owners)
+const people=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,canTalk:c.canTalk,canControl:c.canControl,muted:c.muted,
+  owner:!!(c.sess&&c.sess.owner),email:c.sess?c.sess.email:'',talking:floor.radio===c.id||floor.phone===c.id}));
+const pushPeers=()=>{ all({t:'peers',peers:peerList(),floor}); if(AUTH.ENABLED) AUTH.toOwners({t:'people',list:people()}); };
+AUTH.setPeople(people);
+// Permission changes, from an owner's panel (/gate) or the admin buttons in the game's participant list (/ws).
+function adminOp(m){
+  const tg=clients.get(String(m.id)); if(!tg) return;
+  const v=!!m.v, ownerTarget=AUTH.ENABLED&&tg.sess&&tg.sess.owner;
+  // with sign-in on, talk/control follow the person (all their tabs) and are kept with their approval
+  const same=AUTH.ENABLED&&tg.sess?[...clients.values()].filter(x=>x.sess&&x.sess.email===tg.sess.email):[tg];
+  if(m.op==='talk'&&!ownerTarget){ same.forEach(x=>{ x.canTalk=v; if(!v) release(x); }); if(AUTH.ENABLED&&tg.sess) AUTH.setPerm(tg.sess.email,{talk:v}); }
+  if(m.op==='control'&&!ownerTarget){ same.forEach(x=>{ x.canControl=v; if(!v){ delete lastState.traffic[x.id]; all({t:'state',from:x.id,state:{traffic:[]}}); } }); if(AUTH.ENABLED&&tg.sess) AUTH.setPerm(tg.sess.email,{control:v}); }
+  if(m.op==='mute'&&!ownerTarget){ tg.muted=v; if(v) release(tg); }
+  if(m.op==='admin'&&!AUTH.ENABLED){ tg.admin=v; }
+  if(m.op==='kick'&&!ownerTarget){ send(tg,{t:'kicked'}); setTimeout(()=>tg.ws.close(),100); if(AUTH.ENABLED&&tg.sess) AUTH.revoke(tg.sess.email); }
+  pushPeers();
+}
+AUTH.setOwnerHandler(m=>adminOp(m));
 function release(c,ch){ for(const k of ch?[ch]:Object.keys(floor)) if(floor[k]===c.id){ floor[k]=null; all({t:'floor',ch:k,holder:null}); } }
 
 wss.on('connection',(ws,req,sess)=>{
-  const c={sess,ws,id:String(nextId++),name:'?',role:'atc',admin:false,canTalk:true,muted:false,alive:true};
+  const c={sess,ws,id:String(nextId++),name:'?',role:'atc',admin:false,canTalk:true,canControl:true,muted:false,alive:true};
   ws.on('pong',()=>c.alive=true);
   ws.on('message',raw=>{
     let m; try{ m=JSON.parse(raw); }catch(e){ return; }
@@ -68,7 +86,7 @@ wss.on('connection',(ws,req,sess)=>{
           // signed in: the name comes from the Google account; owners are admins, guests need a live approval for this role
           c.name=String(sess.name).slice(0,24);
           if(!sess.owner){ if(c.grant||!AUTH.grantOk(sess.email,c.role)){ send(c,{t:'kicked'}); setTimeout(()=>ws.close(),100); break; }
-            c.grant=AUTH.grantUse(sess.email); }
+            c.grant=AUTH.grantUse(sess.email); c.canTalk=c.grant.perm.talk; c.canControl=c.grant.perm.control; }
           c.admin=sess.owner;
         } else {
           const firstAdmin=![...clients.values()].some(x=>x.admin);
@@ -77,8 +95,8 @@ wss.on('connection',(ws,req,sess)=>{
         clients.set(c.id,c);
         send(c,{t:'welcome',id:c.id,admin:c.admin,peers:peerList(),floor,state:lastState});
         all({t:'join',peer:{id:c.id,name:c.name,role:c.role}},c); pushPeers(); break; }
-      case 'state': if(c.role==='pilot'&&m.state){ if(m.state.wx) lastState.wx=m.state.wx; if(m.state.traffic) lastState.traffic[c.id]=m.state.traffic; all({t:'state',from:c.id,state:m.state},c); } break;
-      case 'cmd': all({t:'cmd',from:c.id,cmd:m.cmd},c); break;            // pilot-to-pilot aircraft commands
+      case 'state': if(c.role==='pilot'&&c.canControl&&m.state){ if(m.state.wx) lastState.wx=m.state.wx; if(m.state.traffic) lastState.traffic[c.id]=m.state.traffic; all({t:'state',from:c.id,state:m.state},c); } break;
+      case 'cmd': if(c.canControl) all({t:'cmd',from:c.id,cmd:m.cmd},c); break;            // pilot-to-pilot aircraft commands
       case 'ptt': {
         const ch=m.ch==='phone'?'phone':'radio';
         if(m.on){ if(floor[ch]&&floor[ch]!==c.id){ send(c,{t:'deny',ch,why:'busy'}); break; }
@@ -87,14 +105,7 @@ wss.on('connection',(ws,req,sess)=>{
         else release(c,ch);
         break; }
       case 'rtc': { const to=clients.get(String(m.to)); if(to) send(to,{t:'rtc',from:c.id,data:m.data}); break; }
-      case 'admin': {
-        if(!c.admin) break; const tg=clients.get(String(m.id)); if(!tg) break;
-        if(m.op==='talk'){ tg.canTalk=!!m.v; if(!tg.canTalk) release(tg); }
-        if(m.op==='mute'){ tg.muted=!!m.v; if(tg.muted) release(tg); }
-        if(m.op==='admin'){ tg.admin=!!m.v; }
-        if(m.op==='kick'){ if(AUTH.ENABLED&&tg.sess&&tg.sess.owner) break;   // an owner can't be kicked
-          send(tg,{t:'kicked'}); setTimeout(()=>tg.ws.close(),100); if(AUTH.ENABLED&&tg.sess) AUTH.revoke(tg.sess.email); }
-        pushPeers(); break; }
+      case 'admin': if(AUTH.ENABLED?c.sess.owner:c.admin) adminOp(m); break;
     }
   });
   ws.on('close',()=>{ if(c.grant) AUTH.grantDrop(c.sess.email); if(!clients.has(c.id)) return; release(c); delete lastState.traffic[c.id]; clients.delete(c.id); all({t:'leave',id:c.id}); pushPeers(); });

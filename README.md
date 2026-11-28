@@ -16,6 +16,11 @@ Ortam değişkenleri: `PORT` (varsayılan 8080), `ADMIN_KEY` (verilirse yönetic
 - Diğer herkes **her girişte** çevrimiçi bir sahibin onayını bekler. Sahip ekranında Onayla/Reddet kartı çıkar; çevrimiçi sahip yoksa giriş yapılamaz.
 - Onay seçilen rol (ATC ya da Pilot) içindir. Bağlantı koparsa 1 dakika içinde yeniden bağlanmak yeni onay istemez; sayfayı kapatıp sonra gelen yeniden onay ister.
 - Sahip birini "Çıkar" ile atarsa onayı da iptal olur.
+- **Yetkiler:** Onay kartında ve sahiplerin ekranındaki "👥 Yetkiler" panelinde her kişi için ayrı ayrı:
+  - Konuşma: açık ya da kapalı (kapalıysa sadece dinler).
+  - Değiştirme (pilot): açık ya da kapalı. Kapalıysa sadece izler; trafik ve hava değişiklikleri sunucuda yok sayılır ve sayfası kilitlenir.
+  - Çıkar: oturumdan atar ve girme iznini geri alır.
+- Son verilen yetkiler bir sonraki istekte hazır gelir (sunucu yeniden başlayana kadar).
 
 | Değişken | Açıklama |
 |---|---|

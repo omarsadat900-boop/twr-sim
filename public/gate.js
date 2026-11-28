@@ -17,10 +17,29 @@
 #twrgate button{font:600 14px inherit;font-family:inherit;border-radius:8px;padding:8px 14px;cursor:pointer;border:1px solid #3a5578;background:#16283d;color:#e8eef5}
 #twrgate button.ok{background:#1f9d55;border-color:#1f9d55;color:#fff}#twrgate button.no{background:#b3261e;border-color:#b3261e;color:#fff}
 #twrgate .gc.done{border-left-color:#5f7891;opacity:.9}
+#twrgate .gc .pm{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px}#twrgate .gc .pm label{display:flex;align-items:center;gap:6px;cursor:pointer}
+#twrgate .gc .pm input{width:16px;height:16px;accent-color:#1f9d55;margin:0}
+#twrperm-btn{position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:2147482999;font:600 13px Inter,system-ui,sans-serif;background:#0f1b2b;color:#e8eef5;border:1px solid #3a5578;border-radius:999px;padding:7px 14px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+#twrperm-btn:hover{border-color:#f1c12b}
+#twrperm{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);z-index:2147482999;width:min(560px,calc(100vw - 32px));max-height:min(60vh,520px);overflow:auto;background:#0f1b2b;color:#e8eef5;border:1px solid #2d4766;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.5);font:14px Inter,system-ui,sans-serif}
+#twrperm h3{margin:0;padding:12px 14px;font-size:15px;border-bottom:1px solid #213650;display:flex;justify-content:space-between;align-items:center}
+#twrperm h3 small{font-weight:400;color:#9fb3c8;font-size:12px}
+#twrperm .row{display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:10px 14px;border-bottom:1px solid #1a2c42;align-items:center}
+#twrperm .row:last-child{border-bottom:0}
+#twrperm .nm{min-width:0}#twrperm .nm b{font-weight:600}#twrperm .nm small{display:block;color:#9fb3c8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#twrperm .tag{display:inline-block;background:#1f4f7a;border-radius:5px;padding:0 6px;font-size:11px;font-weight:600;margin-left:6px;vertical-align:1px}
+#twrperm .tag.own{background:#7a5c12}
+#twrperm .ops{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+#twrperm button{font:600 12px Inter,system-ui,sans-serif;border-radius:7px;padding:6px 10px;cursor:pointer;border:1px solid #3a5578;background:#16283d;color:#e8eef5;white-space:nowrap}
+#twrperm button.on{background:#1f6f43;border-color:#1f9d55}#twrperm button.off{background:#4a2121;border-color:#8a3333}
+#twrperm button.kick{background:transparent;border-color:#8a3333;color:#ffb4b4}
+#twrperm .empty{padding:14px;color:#9fb3c8}
+#twrwatch{position:fixed;left:12px;bottom:10px;z-index:2147482998;display:grid;gap:6px;font:600 13px Inter,system-ui,sans-serif;pointer-events:none}
+#twrwatch div{background:rgba(122,92,18,.95);color:#fff;border-radius:8px;padding:7px 12px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
 #twrgate-end{position:fixed;inset:0;z-index:2147483001;background:rgba(8,16,24,.8);display:grid;place-items:center;padding:16px;font:16px Inter,system-ui,sans-serif;color:#fff;text-align:center}`;
   let box=null;
-  function ensureBox(){ if(box) return box;
-    const st=document.createElement('style'); st.textContent=css; document.head.appendChild(st);
+  let styled=false; function style(){ if(styled) return; styled=true; const st=document.createElement('style'); st.textContent=css; document.head.appendChild(st); }
+  function ensureBox(){ if(box) return box; style();
     box=document.createElement('div'); box.id='twrgate'; box.setAttribute('role','alert');
     // keep clicks and keys on the cards from reaching the map, the tower view or the PTT key
     ['pointerdown','mousedown','click','wheel','keydown','keyup','touchstart'].forEach(ev=>box.addEventListener(ev,e=>e.stopPropagation()));
@@ -32,9 +51,13 @@
   const cards=new Map();
   function ask(m){ if(cards.has(m.rid)) return; ensureBox();
     const el=document.createElement('div'); el.className='gc';
-    el.innerHTML=`<p><b>${esc(m.name)}</b> <span class="r">${m.role==='pilot'?'PILOT':'ATC'}</span> olarak katılmak istiyor.<br><small>${esc(m.email)}</small></p>
+    const p=m.perm||{talk:true,control:true}, pilot=m.role==='pilot';
+    el.innerHTML=`<p><b>${esc(m.name)}</b> <span class="r">${pilot?'PILOT':'ATC'}</span> olarak katılmak istiyor.<br><small>${esc(m.email)}</small></p>
+      <div class="pm"><label><input type="checkbox" class="pt" ${p.talk?'checked':''}> Konuşabilir</label>
+      ${pilot?`<label><input type="checkbox" class="pc" ${p.control?'checked':''}> Değiştirebilir (kapalıysa sadece izler)</label>`:''}</div>
       <div class="a"><button class="no" type="button">Reddet</button><button class="ok" type="button">Onayla</button></div>`;
-    el.querySelector('.ok').onclick=()=>api.send({t:'answer',rid:m.rid,ok:true});
+    el.querySelector('.ok').onclick=()=>{ const pc=el.querySelector('.pc');
+      api.send({t:'answer',rid:m.rid,ok:true,perm:{talk:el.querySelector('.pt').checked,control:pc?pc.checked:true}}); };
     el.querySelector('.no').onclick=()=>api.send({t:'answer',rid:m.rid,ok:false});
     box.appendChild(el); cards.set(m.rid,el); beep(); }
   function done(m){ const el=cards.get(m.rid); if(!el) return; cards.delete(m.rid);
@@ -44,11 +67,50 @@
     v.innerHTML='<div><p style="font-size:20px;font-weight:600;margin:0 0 8px">Oturumun sona erdi</p><p style="margin:0">Bir sahip seni oturumdan çıkardı. Giriş sayfasına dönülüyor…</p></div>';
     document.body.appendChild(v); setTimeout(()=>location.href='/',3000); }
 
+  // ---------- owners: permission panel ----------
+  let list=[], panel=null, pbtn=null;
+  function ownerUI(){ if(pbtn) return; ensureBox();
+    pbtn=document.createElement('button'); pbtn.id='twrperm-btn'; pbtn.type='button';
+    panel=document.createElement('div'); panel.id='twrperm'; panel.hidden=true;
+    [pbtn,panel].forEach(el=>{ ['pointerdown','mousedown','click','wheel','keydown','keyup','touchstart'].forEach(ev=>el.addEventListener(ev,e=>e.stopPropagation())); document.body.appendChild(el); });
+    pbtn.onclick=()=>{ panel.hidden=!panel.hidden; render(); };
+    render(); }
+  function render(){ if(!pbtn) return;
+    const guests=list.filter(p=>!p.owner).length;
+    pbtn.textContent=`👥 Yetkiler · ${list.length} kişi`+(guests?` (${guests} misafir)`:'');
+    if(panel.hidden) return;
+    const rows=list.map(p=>{ const pilot=p.role==='pilot';
+      const ops=p.owner?'<span style="color:#9fb3c8;font-size:12px">Tam yetki</span>':`
+        <button data-op="talk" data-id="${p.id}" data-v="${p.canTalk?0:1}" class="${p.canTalk?'on':'off'}" title="Konuşma yetkisi">${p.canTalk?'🎙 Konuşabilir':'🔇 Konuşamaz'}</button>
+        ${pilot?`<button data-op="control" data-id="${p.id}" data-v="${p.canControl?0:1}" class="${p.canControl?'on':'off'}" title="Trafik ve hava durumunu değiştirme yetkisi">${p.canControl?'✎ Değiştirebilir':'👁 Sadece izler'}</button>`:''}
+        <button data-op="kick" data-id="${p.id}" data-v="1" class="kick" title="Oturumdan çıkar, girme iznini geri al">Çıkar</button>`;
+      return `<div class="row"><div class="nm"><b>${esc(p.name)}</b><span class="tag${p.owner?' own':''}">${p.owner?'SAHİP':pilot?'PILOT':'ATC'}</span>${p.talking?' 🔴':''}<small>${esc(p.email||'')}</small></div><div class="ops">${ops}</div></div>`; }).join('');
+    panel.innerHTML=`<h3>Katılımcılar ve yetkiler <small>Girme izni: her girişte onay kartı</small></h3>${rows||'<div class="empty">Henüz kimse oyunda değil.</div>'}`;
+    panel.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>api.send({t:'admin',op:b.dataset.op,id:b.dataset.id,v:b.dataset.v==='1'})); }
+  // ---------- guests: what they may do ----------
+  let watching=false;
+  function applyPerm(p){
+    style(); let w=document.getElementById('twrwatch'); if(!w){ w=document.createElement('div'); w.id='twrwatch'; document.body.appendChild(w); }
+    const onGame=/atc|pilot/i.test(location.pathname), pilotPage=/pilot/i.test(location.pathname);
+    watching=pilotPage&&!p.control;
+    const lines=[]; if(onGame&&watching) lines.push('👁 Sadece izleme: trafik ve hava durumunu değiştiremezsin.');
+    if(onGame&&!p.talk) lines.push('🔇 Konuşma iznin kapalı: sadece dinleyebilirsin.');
+    w.innerHTML=lines.map(t=>`<div>${t}</div>`).join(''); }
+  // watch-only pilot: block buttons and form fields (the server ignores their changes anyway); map pan/zoom, PTT and the cards stay usable
+  const FREE='#twrgate,#twrperm,#twrperm-btn,#pPtt,#pTel,#ptt,#tel';
+  const block=e=>{ if(!watching) return; const t=e.target; if(!t||!t.closest) return;
+    if(t.closest(FREE)) return;
+    if(e.type==='dblclick'||t.closest('button,input,select,textarea,label,[data-k],.ic,.strip')){ e.preventDefault(); e.stopImmediatePropagation(); } };
+  ['click','dblclick','pointerdown','mousedown','change','input','submit','contextmenu'].forEach(ev=>addEventListener(ev,block,true));
+  addEventListener('keydown',e=>{ if(watching&&e.target&&/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)){ e.preventDefault(); e.stopImmediatePropagation(); } },true);
+
   function connect(){
     ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/gate');
     ws.onopen=()=>{ retry=1000; };
     ws.onmessage=e=>{ let m; try{ m=JSON.parse(e.data); }catch(x){ return; }
-      if(m.t==='hi'){ hi=m; cards.forEach(el=>el.remove()); cards.clear(); }
+      if(m.t==='hi'){ hi=m; cards.forEach(el=>el.remove()); cards.clear(); if(m.owner) ownerUI(); }
+      if(m.t==='people'){ list=m.list||[]; render(); }
+      if(m.t==='perm') applyPerm(m.perm);
       if(m.t==='ask') ask(m);
       if(m.t==='askdone') done(m);
       if(m.t==='ended') ended();
