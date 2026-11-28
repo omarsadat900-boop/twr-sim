@@ -290,24 +290,49 @@ const TERR=__TERRAIN__, GROUND=__GROUND__;
 function terrainMesh(T,X0,X1,Y0,Y1){
   const n=T.n, b=atob(T.h), u8=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u8[i]=b.charCodeAt(i); const H=new Int16Array(u8.buffer);
   const E0=DATA.elev_ft*0.3048, ax=[]; for(let i=0;i<n;i++){ const t=-1+2*i/(n-1); ax.push(Math.sign(t)*T.r*Math.pow(Math.abs(t),T.p)); }
-  const pos=new Float32Array(n*n*3), col=new Float32Array(n*n*3), hh=new Float32Array(n*n);
+  const pos=new Float32Array(n*n*3), col=new Float32Array(n*n*3), hh=new Float32Array(n*n), vsh=new Float32Array(n*n);
   const sm=(a,b,x)=>{ const t=Math.max(0,Math.min(1,(x-a)/(b-a))); return t*t*(3-2*t); };
   let seed=11; const rnd=()=>{ seed=(seed*16807)%2147483647; return seed/2147483647; };
   for(let j=0;j<n;j++) for(let i=0;i<n;i++){ const k=j*n+i, x=T.cx+ax[i], y=T.cy+ax[j];
     const d=Math.max(X0-x,x-X1,Y0-y,y-Y1);                 // >0 outside the aerodrome rectangle
     const hr=H[k]-E0, w=sm(150,1650,d); const h=-2.5*(1-w)+Math.max(-2.5,hr)*w+(hr<-2.5?(hr+2.5)*w:0);
     hh[k]=h; pos[k*3]=x; pos[k*3+1]=h; pos[k*3+2]=-y; }
-  const Ls=[-0.45,0.8,0.4], Ll=Math.hypot(...Ls), base=new THREE.Color('#8f8462'), steppe=new THREE.Color('#a39466'), field=new THREE.Color('#8a875a'), rock=new THREE.Color('#7d6a52'), high=new THREE.Color('#a79f92'), c=new THREE.Color();
+  const Ls=[-0.569,0.643,0.513], Ll=Math.hypot(...Ls), base=new THREE.Color('#8f8462'), steppe=new THREE.Color('#a39466'), field=new THREE.Color('#8a875a'), rock=new THREE.Color('#7d6a52'), high=new THREE.Color('#a79f92'), c=new THREE.Color();
   for(let j=0;j<n;j++) for(let i=0;i<n;i++){ const k=j*n+i, i0=Math.max(0,i-1), i1=Math.min(n-1,i+1), j0=Math.max(0,j-1), j1=Math.min(n-1,j+1);
     const dx=(hh[j*n+i1]-hh[j*n+i0])/((ax[i1]-ax[i0])||1), dy=(hh[j1*n+i]-hh[j0*n+i])/((ax[j1]-ax[j0])||1);
-    const nn=[-dx,1,dy], nl=Math.hypot(...nn), shade=Math.max(0.55,Math.min(1.3,((nn[0]*Ls[0]+nn[1]*Ls[1]+nn[2]*Ls[2])/nl)/(Ls[1]/Ll)/Ll));
+    const nn=[-2*dx,1,2*dy], nl=Math.hypot(...nn), shade=Math.max(0.3,Math.min(1.5,((nn[0]*Ls[0]+nn[1]*Ls[1]+nn[2]*Ls[2])/nl)/(Ls[1]/Ll)/Ll)); vsh[k]=shade;
     const h=hh[k], slope=Math.hypot(dx,dy), x=pos[k*3], y=-pos[k*3+2], d=Math.max(X0-x,x-X1,Y0-y,y-Y1);
     c.copy(h<-40?field:steppe); if(h>150) c.lerp(rock,Math.min(1,(h-150)/350)); if(slope>0.18) c.lerp(rock,Math.min(0.7,(slope-0.18)*3)); if(h>750) c.lerp(high,Math.min(1,(h-750)/400));
     c.lerp(base,1-sm(300,4000,d)); c.multiplyScalar(shade*(0.94+rnd()*0.12));
     col[k*3]=c.r; col[k*3+1]=c.g; col[k*3+2]=c.b; }
   const idx=[]; for(let j=0;j<n-1;j++) for(let i=0;i<n-1;i++){ const a=j*n+i, b2=a+1, c2=a+n, d2=c2+1; idx.push(a,b2,c2, b2,d2,c2); }
   const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(pos,3)); g.setAttribute('color',new THREE.BufferAttribute(col,3)); g.setIndex(idx);
+  g.setAttribute('vsh',new THREE.BufferAttribute(vsh,1));
   const mat=new THREE.MeshBasicMaterial({vertexColors:true,color:'#ffffff'}); const m=new THREE.Mesh(g,mat); scene.add(m); NIGHT_MATS.push(mat);
+  // relief shading image (z12 DEM, ~31 m/px): keeps ridge and valley shapes sharp between the mesh vertices; it replaces the
+  // per-vertex shading inside its square and fades into it at the edges. Distant hills also fade toward the sky haze
+  // (aerial perspective), so the ranges stand out in layers as seen from the tower.
+  const TU={ detail:{value:null}, shadeMap:{value:null}, shadeOn:{value:0}, shadeMax:{value:T.shadeMax||1.6},
+    shadeRect:{value:new THREE.Vector4(...(T.shadeRect||[0,1,0,1]))}, aeroRect:{value:new THREE.Vector4(X0,X1,Y0,Y1)} };
+  if(T.shade){ const si=new Image(); si.onload=()=>{ const t=new THREE.Texture(si); t.needsUpdate=true; t.anisotropy=renderer.capabilities.getMaxAnisotropy(); t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;
+    TU.shadeMap.value=t; TU.shadeOn.value=1; }; si.src='data:image/jpeg;base64,'+T.shade; }
+  mat.onBeforeCompile=sh=>{ Object.assign(sh.uniforms,TU);
+    sh.vertexShader='attribute float vsh;\nvarying float vSh;\nvarying vec3 vWp;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vSh=vsh; vWp=position;');
+    sh.fragmentShader='uniform sampler2D detail, shadeMap;\nuniform float shadeOn, shadeMax;\nuniform vec4 shadeRect, aeroRect;\nvarying float vSh;\nvarying vec3 vWp;\n'+sh.fragmentShader
+      .replace('#include <map_fragment>',`#ifdef USE_MAP
+  { vec4 tx=texture2D(map,vUv); float w=smoothstep(0.0,0.05,min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y))); float dd=texture2D(detail,vUv*400.0).r*1.12;
+    diffuseColor.rgb*=mix(vec3(1.0),tx.rgb*mix(1.0,dd,0.6),w); }
+#endif`)
+      .replace('#include <color_fragment>',`#include <color_fragment>
+  if(shadeOn>0.5){ vec2 su=vec2((vWp.x-shadeRect.x)/(shadeRect.y-shadeRect.x),(-vWp.z-shadeRect.z)/(shadeRect.w-shadeRect.z));
+    float e=smoothstep(0.0,0.06,min(min(su.x,1.0-su.x),min(su.y,1.0-su.y)));
+    float da=max(max(aeroRect.x-vWp.x,vWp.x-aeroRect.y),max(aeroRect.z+vWp.z,-vWp.z-aeroRect.w));
+    float s=mix(1.0,texture2D(shadeMap,clamp(su,0.0,1.0)).r*shadeMax,smoothstep(150.0,1650.0,da));
+    diffuseColor.rgb*=mix(1.0,s/max(vSh,0.05),e); }`)
+      .replace('#include <fog_fragment>',`#ifdef USE_FOG
+  { float ad=length(vWp-cameraPosition); gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor*diffuse,(1.0-exp(-ad/32000.0))*0.55); }
+#endif
+#include <fog_fragment>`); };
   if(GROUND&&GROUND.tex){ const [rx0,rx1,ry0,ry1]=GROUND.texRect, uv=new Float32Array(n*n*2), edge=(u,v)=>sm(0,0.05,Math.min(u,1-u,v,1-v));
     for(let k=0;k<n*n;k++){ const u=(pos[k*3]-rx0)/(rx1-rx0), v=(-pos[k*3+2]-ry0)/(ry1-ry0); uv[k*2]=u; uv[k*2+1]=v; }
     g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
@@ -315,22 +340,16 @@ function terrainMesh(T,X0,X1,Y0,Y1){
       const t=new THREE.CanvasTexture(cv); t.anisotropy=renderer.capabilities.getMaxAnisotropy(); t.wrapS=t.wrapT=THREE.ClampToEdgeWrapping;
       // inside the image: vertex colour = hill shade only, the image gives the colour; it fades into the vertex colours at its edges
       for(let k=0;k<n*n;k++){ const w=edge(uv[k*2],uv[k*2+1]); if(w<=0) continue; const i=k%n, j=(k/n)|0, i0=Math.max(0,i-1), i1=Math.min(n-1,i+1), j0=Math.max(0,j-1), j1=Math.min(n-1,j+1);
-        const dx=(hh[j*n+i1]-hh[j*n+i0])/((ax[i1]-ax[i0])||1), dy=(hh[j1*n+i]-hh[j0*n+i])/((ax[j1]-ax[j0])||1), nn=[-dx,1,dy], nl=Math.hypot(...nn);
-        const sh=Math.max(0.6,Math.min(1.3,((nn[0]*Ls[0]+nn[1]*Ls[1]+nn[2]*Ls[2])/nl)/(Ls[1]/Ll)/Ll)); for(let c3=0;c3<3;c3++) col[k*3+c3]=col[k*3+c3]*(1-w)+sh*w; }
+        const sh=vsh[k]; for(let c3=0;c3<3;c3++) col[k*3+c3]=col[k*3+c3]*(1-w)+sh*w; }
       g.attributes.color.needsUpdate=true; mat.map=t;
       // fine grass/soil detail (tiled every ~30 m) so the 10 m image doesn't look blurred close to the tower
       const dc=document.createElement('canvas'); dc.width=dc.height=256; const dx2=dc.getContext('2d'); const id=dx2.createImageData(256,256); let sd=3;
       for(let q=0;q<256*256;q++){ sd=(sd*16807)%2147483647; const v=200+((sd>>8)%56); id.data[q*4]=id.data[q*4+1]=id.data[q*4+2]=v; id.data[q*4+3]=255; } dx2.putImageData(id,0,0);
       dx2.globalAlpha=0.18; for(let q=0;q<900;q++){ sd=(sd*16807)%2147483647; dx2.fillStyle=(sd%2)?'#000':'#fff'; dx2.beginPath(); dx2.arc(sd%256,(sd>>9)%256,1+(sd>>4)%5,0,7); dx2.fill(); }
       const dt=new THREE.CanvasTexture(dc); dt.wrapS=dt.wrapT=THREE.RepeatWrapping; dt.anisotropy=renderer.capabilities.getMaxAnisotropy();
-      mat.onBeforeCompile=sh=>{ sh.uniforms.detail={value:dt}; sh.fragmentShader='uniform sampler2D detail;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#ifdef USE_MAP
-  { vec4 tx=texture2D(map,vUv); float w=smoothstep(0.0,0.05,min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y))); float dd=texture2D(detail,vUv*400.0).r*1.12;
-    diffuseColor.rgb*=mix(vec3(1.0),tx.rgb*mix(1.0,dd,0.6),w); }
-#endif`); };
+      TU.detail.value=dt;
       mat.needsUpdate=true; }; im.src='data:image/jpeg;base64,'+GROUND.tex; }
-  if(GROUND&&GROUND.terr){ const shade=new Float32Array(n*n); for(let k=0;k<n*n;k++){ const i=k%n, j=(k/n)|0, i0=Math.max(0,i-1), i1=Math.min(n-1,i+1), j0=Math.max(0,j-1), j1=Math.min(n-1,j+1);
-      const dx=(hh[j*n+i1]-hh[j*n+i0])/((ax[i1]-ax[i0])||1), dy=(hh[j1*n+i]-hh[j0*n+i])/((ax[j1]-ax[j0])||1), nn=[-dx,1,dy], nl=Math.hypot(...nn);
-      shade[k]=Math.max(0.6,Math.min(1.3,((nn[0]*Ls[0]+nn[1]*Ls[1]+nn[2]*Ls[2])/nl)/(Ls[1]/Ll)/Ll)); }
+  if(GROUND&&GROUND.terr){ const shade=vsh;
     const im=new Image(); im.onload=()=>{ const cv=document.createElement('canvas'); cv.width=n; cv.height=n; const x=cv.getContext('2d'); x.drawImage(im,0,0); const px=x.getImageData(0,0,n,n).data;
       for(let k=0;k<n*n;k++){ const al=px[k*4+3]/255; if(!al) continue; const X=pos[k*3], Y=-pos[k*3+2], r=Math.max(Math.abs(X-T.cx),Math.abs(Y-T.cy)), w=al*(1-sm(20000,26000,r));
         const L3=(px[k*4]+px[k*4+1]+px[k*4+2])/765, s2=[px[k*4],px[k*4+1],px[k*4+2]].map(v=>Math.min(0.78,(v/255*0.7+L3*0.3)*0.86)*shade[k]);
