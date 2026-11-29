@@ -1,19 +1,27 @@
 // TWR SİM multiplayer server: serves the pages, relays state, WebRTC signalling,
 // half-duplex floor control for PTT (radio) and telephone, and instructor/admin controls.
 'use strict';
-const http=require('http'), fs=require('fs'), path=require('path'), {WebSocketServer}=require('ws');
+const http=require('http'), fs=require('fs'), path=require('path'), zlib=require('zlib'), {WebSocketServer}=require('ws');
 const PORT=process.env.PORT||8080, ADMIN_KEY=process.env.ADMIN_KEY||'';
 const PUB=path.join(__dirname,'public');
 const TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript','.json':'application/json','.png':'image/png','.glb':'model/gltf-binary','.txt':'text/plain; charset=utf-8','.css':'text/css'};
 
+const GZ=new Map();
 const server=http.createServer((req,res)=>{
   let u=decodeURIComponent((req.url||'/').split('?')[0]);
   if(u==='/') u='/index.html';
   if(u==='/health'){ res.writeHead(200); return res.end('ok'); }
   const f=path.join(PUB,path.normalize(u).replace(/^(\.\.[\/\\])+/,''));
   if(!f.startsWith(PUB)) { res.writeHead(403); return res.end(); }
-  fs.readFile(f,(e,b)=>{ if(e){ res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200,{'Content-Type':TYPES[path.extname(f)]||'application/octet-stream','Cache-Control':'no-cache'}); res.end(b); });
+  fs.stat(f,(e,s)=>{ if(e||!s.isFile()){ res.writeHead(404); return res.end('not found'); }
+    const ext=path.extname(f), type=TYPES[ext]||'application/octet-stream', tag='"'+s.size.toString(36)+'-'+s.mtimeMs.toString(36)+'"';
+    if(req.headers['if-none-match']===tag){ res.writeHead(304,{ETag:tag}); return res.end(); }
+    // text pages are large (the airport, terrain and surroundings are embedded): send them gzipped, compressed once per file version
+    const gz=/gzip/.test(req.headers['accept-encoding']||'')&&/^(text|application\/(javascript|json))/.test(type);
+    const send=b=>{ res.writeHead(200,Object.assign({'Content-Type':type,'Cache-Control':'no-cache',ETag:tag},gz?{'Content-Encoding':'gzip',Vary:'Accept-Encoding'}:{})); res.end(b); };
+    const c=GZ.get(f); if(gz&&c&&c.tag===tag) return send(c.b);
+    fs.readFile(f,(e2,b)=>{ if(e2){ res.writeHead(404); return res.end('not found'); }
+      if(!gz) return send(b); zlib.gzip(b,{level:6},(e3,z)=>{ if(e3) return send(b); GZ.set(f,{tag,b:z}); send(z); }); }); });
 });
 
 const wss=new WebSocketServer({server,path:'/ws'});
