@@ -391,16 +391,21 @@ const X0=-450, X1=2650, Y0=-700, Y1=3450, R=1;
   if(!GROUND){ g.fillStyle='#8f8462'; g.fillRect(0,0,TW,TH); }
   let seed=7; const rnd=()=>{ seed=(seed*16807)%2147483647; return seed/2147483647; };
   if(!GROUND) for(let i=0;i<6000;i++){ const x=rnd()*TW, y=rnd()*TH, r=15+rnd()*70; g.fillStyle=`rgba(${rnd()<.5?'90,84,58':'160,150,114'},${0.02+rnd()*0.04})`; g.beginPath(); g.ellipse(x,y,r,r*(0.5+rnd()),rnd()*3,0,7); g.fill(); }
+  // pavement: one outline with straight curbs (kaynak/tools/pavemask.py); fallback = AIP polygons + a strip along every line
+  const PM=DATA.pave_mask;
+  const maskPath=()=>{ g.beginPath(); for(const m of PM) for(const r of [m.o,...m.h]){ r.forEach((q,i)=>{ const [x,y]=P(q); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); } };
+  if(PM){ g.fillStyle='#a3a29c'; maskPath(); g.fill('evenodd'); } else {
   g.fillStyle='#a3a29c'; for(const p of DATA.pavement){ poly(p); g.fill(); }
   if(GROUND){ g.save(); g.globalCompositeOperation='destination-out'; g.fillStyle='#000'; for(const p of DATA.holes){ poly(p); g.fill(); } g.restore(); } else { g.fillStyle='#8f8462'; for(const p of DATA.holes){ poly(p); g.fill(); } }
   g.strokeStyle='#a3a29c'; g.lineJoin='round';
   g.lineCap='round'; for(const e of DATA.taxi.edges){ if(e.kind==='runway') continue; g.beginPath(); e.pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.lineWidth=(e.kind==='leadin'?16:23)*TWYW/R; g.stroke(); } g.lineCap='butt';
   for(const l of (DATA.pave_lines||[])){ g.beginPath(); l.pts.forEach((p,i)=>{ const [x,y]=P(p); i?g.lineTo(x,y):g.moveTo(x,y); }); g.lineWidth=l.w*TWYW/R; g.stroke(); }
+  }
   for(const r of DATA.runways){ const q=rwyGeom(r), hw=r.width/2*RWYW;
     g.fillStyle='#45484b'; poly(rect(q.a,q.u,q.n,-r.stopway,0,hw)); g.fill(); poly(rect(q.a,q.u,q.n,q.L,q.L+r.stopway,hw)); g.fill();
     g.fillStyle='#38393b'; poly(rect(q.a,q.u,q.n,0,q.L,hw)); g.fill(); }
   // concrete slab joints on all pavement (7.5 m slabs), then the dark asphalt strip in front of the Apron 4 gates
-  g.save(); g.beginPath(); for(const p of DATA.pavement){ p.forEach((q,i)=>{ const [x,y]=P(q); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); } g.clip();
+  g.save(); if(PM){ maskPath(); g.clip('evenodd'); } else { g.beginPath(); for(const p of DATA.pavement){ p.forEach((q,i)=>{ const [x,y]=P(q); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); } g.clip(); }
   g.strokeStyle='rgba(70,70,66,0.28)'; g.lineWidth=0.5; g.beginPath(); for(let x=0;x<TW;x+=7.5){ g.moveTo(x,0); g.lineTo(x,TH); } for(let y=0;y<TH;y+=7.5){ g.moveTo(0,y); g.lineTo(TW,y); } g.stroke(); g.restore();
   g.fillStyle='#55575a'; poly(t4Band(0,T4P.length-1,-88,0)); g.fill(); poly([T4.east[0],T4.east[1],[T4.east[1][0],T4.east[1][1]+88],[T4.east[0][0],T4.east[0][1]+88]]); g.fill();
   // apron service road along the gates, under the bridges: two white edge lines and a dashed centre line
