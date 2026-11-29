@@ -269,7 +269,7 @@ const renderer=new THREE.WebGLRenderer({canvas, antialias:true, logarithmicDepth
 renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio||1));
 const scene=new THREE.Scene();
 const HAZE=new THREE.Color('#c3ccd3');
-const NIGHT_MATS=[]; let HEMI=null, SUN=null;   // darkened at night
+const NIGHT_MATS=[], NIGHT_EMIT=[]; let HEMI=null, SUN=null;   // darkened at night
 scene.fog=new THREE.Fog(HAZE, 8000, 60000);   // far enough for the mountain ranges around Ankara to show through the haze
 const camera=new THREE.PerspectiveCamera(55, 1, 1, 80000);
 camera.rotation.order='YXZ';
@@ -324,7 +324,7 @@ function terrainMesh(T,X0,X1,Y0,Y1){
     sh.vertexShader='attribute float vsh;\nvarying float vSh;\nvarying vec3 vWp;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vSh=vsh; vWp=position;');
     sh.fragmentShader='uniform sampler2D detail, shadeMap;\nuniform float shadeOn, shadeMax;\nuniform vec4 shadeRect, aeroRect;\nvarying float vSh;\nvarying vec3 vWp;\n'+sh.fragmentShader
       .replace('#include <map_fragment>',`#ifdef USE_MAP
-  { vec4 tx=texture2D(map,vUv); float w=smoothstep(0.0,0.05,min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y))); float dd=texture2D(detail,vUv*400.0).r*1.12;
+  { vec4 tx=texture2D(map,vUv); float w=smoothstep(0.0,0.05,min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y))); float dd=texture2D(detail,vUv*120.0).r*1.12;
     diffuseColor.rgb*=mix(vec3(1.0),tx.rgb*mix(1.0,dd,0.3),w); }
 #endif`)
       .replace('#include <color_fragment>',`#include <color_fragment>
@@ -347,10 +347,13 @@ function terrainMesh(T,X0,X1,Y0,Y1){
         const sh=vsh[k]; for(let c3=0;c3<3;c3++) col[k*3+c3]=col[k*3+c3]*(1-w)+sh*w; }
       g.attributes.color.needsUpdate=true; mat.map=t;
       // fine grass/soil detail (tiled every ~30 m) so the 10 m image doesn't look blurred close to the tower
-      const dc=document.createElement('canvas'); dc.width=dc.height=256; const dx2=dc.getContext('2d'); const id=dx2.createImageData(256,256); let sd=3;
-      for(let q=0;q<256*256;q++){ sd=(sd*16807)%2147483647; const v=200+((sd>>8)%56); id.data[q*4]=id.data[q*4+1]=id.data[q*4+2]=v; id.data[q*4+3]=255; } dx2.putImageData(id,0,0);
-      dx2.globalAlpha=0.18; for(let q=0;q<900;q++){ sd=(sd*16807)%2147483647; dx2.fillStyle=(sd%2)?'#000':'#fff'; dx2.beginPath(); dx2.arc(sd%256,(sd>>9)%256,1+(sd>>4)%5,0,7); dx2.fill(); }
-      const dt=new THREE.CanvasTexture(dc); dt.wrapS=dt.wrapT=THREE.RepeatWrapping; dt.anisotropy=renderer.capabilities.getMaxAnisotropy();
+      // smooth value noise (no per-texel white noise: that sparkled like cake sprinkles at a distance)
+      const dc=document.createElement('canvas'); dc.width=dc.height=256; const dx2=dc.getContext('2d'); let sd=3; dx2.fillStyle='rgb(228,228,228)'; dx2.fillRect(0,0,256,256);
+      dx2.imageSmoothingEnabled=true; dx2.imageSmoothingQuality='high';
+      for(const [N,amp] of [[8,26],[16,18],[32,10]]){ const sc=document.createElement('canvas'); sc.width=sc.height=N; const sx=sc.getContext('2d'), sid=sx.createImageData(N,N);
+        for(let q=0;q<N*N;q++){ sd=(sd*16807)%2147483647; const v=128+((sd>>8)%(2*amp+1))-amp; sid.data[q*4]=sid.data[q*4+1]=sid.data[q*4+2]=v; sid.data[q*4+3]=255; } sx.putImageData(sid,0,0);
+        dx2.globalCompositeOperation='overlay'; for(const ox of [-256,0]) for(const oy of [-256,0]) dx2.drawImage(sc,0,0,N,N,ox+128/N,oy+128/N,256,256); dx2.globalCompositeOperation='source-over'; }
+      const dt=new THREE.CanvasTexture(dc); dt.wrapS=dt.wrapT=THREE.RepeatWrapping; dt.minFilter=THREE.LinearMipmapLinearFilter; dt.anisotropy=renderer.capabilities.getMaxAnisotropy();
       TU.detail.value=dt;
       mat.needsUpdate=true; }; im.src='data:image/jpeg;base64,'+GROUND.tex; }
   if(GROUND&&GROUND.terr){ const shade=vsh;
@@ -529,7 +532,7 @@ if(DATA.buildings && DATA.buildings.length){
   const parkRoof=tTex(256,256,(g,W,H)=>{ g.fillStyle='#8a8c8d'; g.fillRect(0,0,W,H); const C=['#c9ccd0','#2b2f36','#8b1d1d','#e6e6e6','#3b5c8f','#555']; let s=3;
       for(let y=4;y<H;y+=36) for(let x=2;x<W;x+=12){ s=(s*16807)%2147483647; if(s%10<7){ g.fillStyle=C[s%C.length]; g.fillRect(x,y,8,14); } g.fillStyle='#f0f0f0'; g.fillRect(x-1,y,1,14); } },1/40,1/40);
   const M2=(o)=>{ const m=new THREE.MeshLambertMaterial(o); NIGHT_MATS.push(m); return m; };
-  const white=M2({color:'#eef0f1'}), pierM=M2({map:pierGlass}), hallM=M2({map:hallGlass}), ribM=M2({map:ribRoof}), canM=M2({color:'#a9cbc0',side:THREE.DoubleSide,transparent:true,opacity:0.85}), parkM=M2({map:parkT}), parkTop=M2({map:parkRoof});
+  const white=M2({color:'#eef0f1'}), pierM=M2({map:pierGlass,emissiveMap:pierGlass,emissive:'#000000'}), hallM=M2({map:hallGlass,emissiveMap:hallGlass,emissive:'#000000'}), ribM=M2({map:ribRoof}), canM=M2({color:'#a9cbc0',side:THREE.DoubleSide,transparent:true,opacity:0.85}), parkM=M2({map:parkT}), parkTop=M2({map:parkRoof}); pierM.userData.emI=0.55; hallM.userData.emI=0.45; NIGHT_EMIT.push(pierM,hallM);
   const ext=(pts,h0,h1,mats)=>{ const g=new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(p=>new THREE.Vector2(p[0],p[1]))),{depth:h1-h0,bevelEnabled:false}); g.rotateX(-Math.PI/2); g.translate(0,h0,0); const m=new THREE.Mesh(g,mats); scene.add(m); return m; };
   const N=T4P.length-1, iV=t4Idx(736), iH=t4Idx(684);
   ext(t4Band(0,N,0,18),0,13,[white,pierM]); ext(t4Band(0,N,-1.2,19),13,14.4,white);                       // glass pier along the gates + white roof edge
@@ -601,7 +604,11 @@ if(DATA.buildings && DATA.buildings.length){
       g.fillStyle='#41525d'; g.fillRect(0,H*0.06,W,H*0.12); g.fillStyle='#c7cdd1'; for(let x=0;x<W;x+=32) g.fillRect(x,H*0.06,3,H*0.12); g.fillStyle='#9ea6ab'; g.fillRect(0,H-5,W,5); });
   const roofT=tTex(256,256,(g,W,H)=>{ g.fillStyle='#b9bdbf'; g.fillRect(0,0,W,H); let sd=7; for(let q=0;q<5000;q++){ sd=(sd*16807)%2147483647; g.fillStyle=(sd%2)?'rgba(0,0,0,.06)':'rgba(255,255,255,.08)'; g.fillRect(sd%W,(sd>>8)%H,2,2); }
       g.fillStyle='rgba(0,0,0,.08)'; for(let x=0;x<W;x+=64) g.fillRect(x,0,2,H); },1/40,1/40);
-  const OFF=['#f2f0ea','#e7e3d9','#dedfda','#eef1f3','#ddd5c6'].map(c=>M2({color:c,map:officeT})), MET=['#dde1e3','#cbd3d8','#c0cad0','#e6e7e5'].map(c=>M2({color:c,map:metalT}));
+  const litWin=(g,W,H,x0,dx,ww,y0,y1)=>{ g.fillStyle='#000'; g.fillRect(0,0,W,H); let sd=W*7+H; for(let x=x0;x<W;x+=dx){ sd=(sd*16807)%2147483647; if(sd%10<4) continue;
+      const k=sd%3; g.fillStyle=k===0?'#ffd9a0':k===1?'#fff0d0':'#ffc878'; g.fillRect(x,H*y0,ww,H*(y1-y0)); } };
+  // lit windows at night (emissive map in the same layout as the facade texture; ~60% of the bays lit)
+  const officeLit=wallTex(12,3.6,(g,W,H)=>litWin(g,W,H,4,32,26,0.19,0.58));
+  const OFF=['#f2f0ea','#e7e3d9','#dedfda','#eef1f3','#ddd5c6'].map(c=>{ const m=M2({color:c,map:officeT,emissiveMap:officeLit,emissive:'#000000'}); NIGHT_EMIT.push(m); return m; }), MET=['#dde1e3','#cbd3d8','#c0cad0','#e6e7e5'].map(c=>M2({color:c,map:metalT}));
   const metRoofT=tTex(256,256,(g,W,H)=>{ g.fillStyle='#c6cbce'; g.fillRect(0,0,W,H); g.fillStyle='#aeb4b8'; for(let y=0;y<H;y+=8) g.fillRect(0,y,W,2);
       g.fillStyle='#e9eef1'; g.fillRect(0,96,W,22); g.fillStyle='#b9c6cf'; for(let x=0;x<W;x+=16) g.fillRect(x,96,2,22); },1/32,1/32);
   const metRoofM=M2({color:'#ffffff',map:metRoofT});
@@ -662,8 +669,8 @@ if(DATA.buildings && DATA.buildings.length){
     const tileTex=(paint)=>{ const t=tTex(256,128,paint,1,1); return t; };
     const winT=tileTex((g,W,H)=>{ g.fillStyle='#ffffff'; g.fillRect(0,0,W,H); g.fillStyle='#4a5a66'; for(let x=10;x<W;x+=42) g.fillRect(x,H*0.3,24,H*0.36); g.fillStyle='#d9d9d9'; g.fillRect(0,H-5,W,5); });
     const metT=tileTex((g,W,H)=>{ g.fillStyle='#ffffff'; g.fillRect(0,0,W,H); g.fillStyle='#d2d6d9'; for(let x=0;x<W;x+=8) g.fillRect(x,22,3,H); });
-    const DS=THREE.DoubleSide, mBlock=M2({vertexColors:true,map:winT,side:DS}), mMet=M2({vertexColors:true,map:metT,side:DS}), mPlain=M2({vertexColors:true,side:DS}),
-          mGlass=M2({vertexColors:true,transparent:true,opacity:0.7,side:DS}), mRoad=M2({vertexColors:true,side:DS,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+    const DS=THREE.DoubleSide, mBlock=M2({vertexColors:true,map:winT,side:DS,emissiveMap:tileTex((g,W,H)=>litWin(g,W,H,10,42,24,0.3,0.66)),emissive:'#000000'}), mMet=M2({vertexColors:true,map:metT,side:DS}), mPlain=M2({vertexColors:true,side:DS}),
+          mGlass=M2({vertexColors:true,transparent:true,opacity:0.7,side:DS}), mRoad=M2({vertexColors:true,side:DS,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}); NIGHT_EMIT.push(mBlock);
     const BLK=MB(), MET2=MB(), HOU=MB(), GLS=MB(), PNT=MB(), RD=MB();
     const WALL=['#efe9dc','#e8dcc4','#f3efe7','#e2d3bb','#ece4d6','#d9d2c6','#f0e2cf'], ROOF=['#a4472c','#b0532f','#8e3c27','#9a4b36','#b45f3c','#6e6f70','#7f8588'];
     const FLAT=['#b9b9b5','#a9aaa6','#c5c3bd','#9da2a5'], IND=['#d7dbdd','#c9cfd3','#bfc8cd','#e3e3df'];
@@ -905,12 +912,25 @@ const along=(L,step)=>{ const out=[]; for(let s=0;s<=L+0.1;s+=step) out.push(Mat
       acc=(acc+L)%30; } }
   NIGHT.add(ptsLayer(edge,5)); NIGHT.add(ptsLayer(twy,3.5)); NIGHT.add(ptsLayer(twe,3.5));
   for(const d in DIRL){ const l=ptsLayer(DIRL[d],4.5); l.userData.dir=d; DIRL[d]=l; NIGHT.add(l); }
-  // apron floodlights: one mast per ~150 m cluster of stands + lit ground
-  const cells={}; for(const s of DATA.stands){ const k=Math.round(s.xy[0]/150)+','+Math.round(s.xy[1]/150); (cells[k]=cells[k]||[]).push(s.xy); }
-  const masts=[], disc=new THREE.CircleGeometry(85,32); disc.rotateX(-Math.PI/2);
-  const discM=new THREE.MeshBasicMaterial({map:GLOW,color:'#ffcf8a',transparent:true,opacity:0.32,blending:THREE.AdditiveBlending,depthWrite:false});
-  for(const k in cells){ const c=cells[k], x=c.reduce((t,p)=>t+p[0],0)/c.length, y=c.reduce((t,p)=>t+p[1],0)/c.length; masts.push([x,y,25,'#ffe2b0']);
-    const m=new THREE.Mesh(disc,discM); m.position.set(x,0.25,-y); NIGHT.add(m); }
+  // apron floodlights: every stand gets a lit pool round the parked aircraft. Apron 4's masts stand beside the
+  // bridges; on the other aprons a 25 m mast stands ahead of the noses between every second pair of stands
+  const masts=[], disc=new THREE.CircleGeometry(1,40); disc.rotateX(-Math.PI/2);
+  const discM=new THREE.MeshBasicMaterial({map:GLOW,color:'#ffe3b8',transparent:true,opacity:0.42,blending:THREE.AdditiveBlending,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4});
+  const hv2=h=>[Math.sin(h*Math.PI/180),Math.cos(h*Math.PI/180)];
+  const pool=(x,y,r)=>{ const m=new THREE.Mesh(disc,discM); m.scale.set(r,1,r); m.position.set(x,0.6,-y); m.renderOrder=4; NIGHT.add(m); };
+  const byA={}; for(const st of DATA.stands) (byA[st.apron]=byA[st.apron]||[]).push(st);
+  const mastM=new THREE.MeshLambertMaterial({color:'#9aa1a6'}), headM=new THREE.MeshLambertMaterial({color:'#4a5056'}); NIGHT_MATS.push(mastM,headM);
+  const mastG=new THREE.CylinderGeometry(0.22,0.4,25,8), headG=new THREE.BoxGeometry(3.2,1.0,1.2);
+  for(const ap in byA){ const L=byA[ap];
+    for(const st of L){ const f=hv2(st.hdg); pool(st.xy[0]-f[0]*14,st.xy[1]-f[1]*14,48); }
+    if(ap==='APRON 4') continue;
+    // row order: along the line the stands stand in
+    const c=L.reduce((t,q)=>[t[0]+q.xy[0]/L.length,t[1]+q.xy[1]/L.length],[0,0]), f0=hv2(L[0].hdg), ax=[f0[1],-f0[0]];
+    const S=L.slice().sort((p_,q_)=>((p_.xy[0]-c[0])*ax[0]+(p_.xy[1]-c[1])*ax[1])-((q_.xy[0]-c[0])*ax[0]+(q_.xy[1]-c[1])*ax[1]));
+    for(let i=0;i<S.length;i+=2){ const A=S[i], B=S[Math.min(i+1,S.length-1)], f=hv2(A.hdg), x=(A.xy[0]+B.xy[0])/2+f[0]*24, y=(A.xy[1]+B.xy[1])/2+f[1]*24;
+      const m=new THREE.Mesh(mastG,mastM); m.position.set(x,12.5,-y); scene.add(m);
+      const hd=new THREE.Mesh(headG,headM); hd.position.set(x,25.3,-y); hd.rotation.y=Math.atan2(f[0],f[1]); scene.add(hd);
+      masts.push([x,y,25,'#ffe2b0']); } }
   for(const [x,y,hh] of GATE_MASTS) masts.push([x,y,hh,'#ffe2b0']);
   NIGHT.add(ptsLayer(masts,10));
   // stop bars: red row across the taxiway at every runway holding point
@@ -1120,8 +1140,8 @@ function weatherFrame(dt,now){
   const sk=SKY0.clone().lerp(SKY_RAIN,wet*0.8).lerp(SKY_TS,dark*0.8), hz=HAZE0.clone().lerp(HAZE_RAIN,wet).lerp(HAZE_TS,dark*0.8);
   NIGHT_ON=!!I.night; if(NIGHT_ON){ sk.set('#070d18').lerp(SKY_TS,dark*0.2); hz.set('#121a26'); }
   skyU.top.value.copy(sk); HAZE.copy(hz); scene.fog.color.copy(hz);
-  if(NIGHT_ON!==lastNight){ lastNight=NIGHT_ON; for(const m of NIGHT_MATS){ if(!m.userData.day) m.userData.day='#'+m.color.getHexString(); m.color.set(m.userData.day); if(NIGHT_ON) m.color.multiplyScalar(0.18); }
-    if(HEMI) HEMI.intensity=NIGHT_ON?0.12:0.75; if(SUN) SUN.intensity=NIGHT_ON?0.04:0.55; }
+  if(NIGHT_ON!==lastNight){ lastNight=NIGHT_ON; for(const m of NIGHT_MATS){ if(!m.userData.day) m.userData.day='#'+m.color.getHexString(); m.color.set(m.userData.day); if(NIGHT_ON) m.color.multiplyScalar(0.27); }
+    for(const m of NIGHT_EMIT){ m.emissive.set(NIGHT_ON?'#e0b070':'#000000'); m.emissiveIntensity=m.userData.emI||0.9; } if(HEMI) HEMI.intensity=NIGHT_ON?0.2:0.75; if(SUN) SUN.intensity=NIGHT_ON?0.05:0.55; }
   nightFrame(NIGHT_ON,active||'03R');
   const vis=Math.max(200,+I.vis||9999), far=vis>=9999?60000:Math.max(400,vis*1.6);
   scene.fog.far=far; scene.fog.near=Math.min(8000,far*0.2);

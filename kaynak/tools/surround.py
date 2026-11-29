@@ -11,7 +11,7 @@
 import json, math, re, os, sys, base64, struct, hashlib
 import shapely.affinity
 import numpy as np, requests, fsspec, pyarrow as pa, pyarrow.parquet as pq, pyarrow.compute as pc, shapely, shapely.wkb as wkb
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point, Polygon, LineString
 from shapely.strtree import STRtree
 from concurrent.futures import ThreadPoolExecutor
 root = sys.argv[1] if len(sys.argv) > 1 else '.'
@@ -78,7 +78,13 @@ def fixgeom(g):
         if zone.contains(g.centroid): return shapely.transform(g, lambda c: np.array([f(x, y) for x, y in c]))
     return g
 # buildings that still stand on the sim's apron/taxiway surface are pushed straight back off it (6 m clear of the edge)
-PAVE = shapely.union_all([Polygon(q).buffer(0) for q in d['pavement']])
+PAVE = (shapely.union_all([Polygon(m['o'], m['h']).buffer(0) for m in d['pave_mask']]) if d.get('pave_mask')   # the drawn surface incl. taxiway strips
+        else shapely.union_all([Polygon(q).buffer(0) for q in d['pavement']]))
+for r_ in d['runways']:   # and the runways themselves (drawn 1.4x wide, with stopways)
+    (xa, ya), (xb, yb) = (r_['thr'][e]['xy'] for e in r_['ends']); L_ = math.hypot(xb - xa, yb - ya); ux, uy = (xb - xa) / L_, (yb - ya) / L_
+    sw = r_.get('stopway', 0)
+    PAVE = PAVE.union(LineString([(xa - ux * sw, ya - uy * sw), (xb + ux * sw, yb + uy * sw)]).buffer(r_['width'] * 0.7, cap_style=2))
+
 def clear_pavement(g):
     if g.area > 30000 or g.intersection(PAVE).area < 0.02 * g.area: return g
     for _ in range(3):

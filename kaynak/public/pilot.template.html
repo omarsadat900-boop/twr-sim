@@ -458,14 +458,14 @@ function addVehicle(o){
 //  ground movement along a path
 // ======================================================================
 // round the corners of a polyline with arcs of radius r (so the nose follows the line, no sideways sliding)
-function smoothPath(pts,r){
+function smoothPath(pts,r,stepDeg){
   if(pts.length<3) return pts; const out=[pts[0]];
   for(let i=1;i<pts.length-1;i++){ const A=pts[i-1],B=pts[i],C=pts[i+1], l1=dist(A,B), l2=dist(B,C); if(l1<0.5||l2<0.5) continue;
     const h1=brg(A,B), h2=brg(B,C), d=norm180(h2-h1), ad=Math.abs(d)*D2R;
     if(Math.abs(d)<4||Math.abs(d)>150){ out.push(B); continue; }
     let t=r*Math.tan(ad/2); t=Math.min(t,l1*0.48,l2*0.48); const rr=t/Math.tan(ad/2);
     const u1=[(B[0]-A[0])/l1,(B[1]-A[1])/l1], u2=[(C[0]-B[0])/l2,(C[1]-B[1])/l2], P1=[B[0]-u1[0]*t,B[1]-u1[1]*t];
-    const n=Math.max(3,Math.ceil(ad/(8*D2R))); let h=h1; const step=d/n, segL=2*rr*Math.sin(Math.abs(step)*D2R/2);
+    const n=Math.max(3,Math.ceil(ad/((stepDeg||8)*D2R))); let h=h1; const step=d/n, segL=2*rr*Math.sin(Math.abs(step)*D2R/2);
     out.push(P1); let q=P1.slice();
     for(let k=0;k<n;k++){ const hm=h+step/2, v=hv(hm); q=[q[0]+v[0]*segL,q[1]+v[1]*segL]; out.push(q.slice()); h+=step; } }
   out.push(pts[pts.length-1]); return out; }
@@ -512,10 +512,15 @@ function startPath(a,pts,o){
     if(pts.length>1&&dist(pts[0],pts[1])<0.3) pts.splice(1,1); if(pts.length<2) return;
     // round every corner of the taxi line (fillet ~ the painted turn-in curves): the nose wheel steers through an arc
     // instead of pivoting 90° on a point, and the airframe follows it smoothly
-    if(!o.back&&!o.raw) pts=smoothTaxi(pts,a); }
+    if(!o.back&&!o.raw) pts=smoothTaxi(pts,a);
+    // pushback: the main gear can only roll along the fuselage axis, so its track is a smooth arc (radius ~1.6
+    // wheelbases, the tug steering the nose) and the heading always follows that track: no sideways sliding
+    else if(o.back&&!o.raw){ const q=[pts[0]]; for(let i=1;i<pts.length;i++){ if(dist(q.at(-1),pts[i])>=4||i===pts.length-1) q.push(pts[i]); }
+      if(q.length>2&&dist(q.at(-1),q.at(-2))<4) q.splice(q.length-2,1);   // drop the tiny jogs where two lane nodes sit a few metres apart
+      pts=smoothPath(q,clamp(wbase(a)*1.6,12,40),2); } }
   const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i]));
   if(o.mode==='taxi'&&a.kind==='ac') a.taxiLt=true;
-  a.path={pts,cum,s:0,spd:o.spd,back:!!o.back,onEnd:o.onEnd,arg:o.arg}; a.prevTaxiStatus=o.status; a.hs=null;
+  a.path={pts,cum,s:0,spd:o.spd,back:!!o.back,onEnd:o.onEnd,arg:o.arg,o}; a.prevTaxiStatus=o.status; a.hs=null;
   if(!o.noGates) a.path.gates=rwyGates(a.path);   // aircraft and vehicles hold short of every runway they enter until cleared (Cross Runway)
   a.mode=o.mode; a.status=o.status||a.status;
 }
@@ -550,14 +555,22 @@ function stepPath(a,dt){
 // The other gear trails like a trailer, so the nose wheel never leaves the line.
 function wheelStep(a,P,dt,s0){
   const W=a.wl||(a.wl={N:nosePt(a),M:mainPt(a)}), wb=wbase(a), no=noseOff(a);
-  if(P.back){ const [M]=pathPos(P,P.s); let d=[W.N[0]-M[0],W.N[1]-M[1]], L=Math.hypot(d[0],d[1]);
-    if(L<1e-6){ d=hv(a.hdg); L=1; } const N=[M[0]+d[0]/L*wb,M[1]+d[1]/L*wb]; W.M=M; W.N=N; }
+  if(P.back){ const e=P.cum.at(-1), [M]=pathPos(P,P.s), A=pathPos(P,Math.max(0,P.s-2))[0], B=pathPos(P,Math.min(e,P.s+2))[0];
+    // nose points against the direction the main gear is rolling (tangent of its track)
+    const h=dist(A,B)>0.3?norm360(brg(A,B)+180):a.hdg, f=hv(h); W.M=M; W.N=[M[0]+f[0]*wb,M[1]+f[1]*wb]; }
   else {
     // a reversal (e.g. leaving a stand the other way): turn on the spot round the nose wheel first
     const ahead=pathPos(P,Math.min(P.cum.at(-1),s0+3))[1], dh=norm180(ahead-a.hdg);
-    if(Math.abs(dh)>100&&P.cum.at(-1)-s0>3){ P.s=s0; const rate=clamp(40-len(a)*0.45,8,30);
-      a.hdg=norm360(a.hdg+Math.sign(dh)*Math.min(Math.abs(dh),rate*dt)); const f=hv(a.hdg); W.M=[W.N[0]-f[0]*wb,W.N[1]-f[1]*wb];
-      a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; a.ias=Math.min(a.ias,3); return true; }
+    // the airframe turns round a point on the main-gear axle (nose wheel at full steering, inner main gear almost
+    // still), never round the nose wheel: the main wheels only roll forward, they don't slide sideways
+    if(Math.abs(dh)>100&&P.cum.at(-1)-s0>3){ P.s=s0; const rate=clamp(40-len(a)*0.45,8,30), sg=Math.sign(dh), da=sg*Math.min(Math.abs(dh),rate*dt);
+      const r=hv(a.hdg+90*sg), C=[W.M[0]+r[0]*wb*0.3,W.M[1]+r[1]*wb*0.3], c=Math.cos(-da*D2R), sn=Math.sin(-da*D2R);
+      const rot=q=>{ const x=q[0]-C[0], y=q[1]-C[1]; return [C[0]+x*c-y*sn, C[1]+x*sn+y*c]; };
+      W.M=rot(W.M); W.N=rot(W.N); a.hdg=norm360(a.hdg+da); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; a.ias=Math.min(a.ias,3);
+      if(Math.abs(norm180(ahead-a.hdg))<=100){ // turned round: taxi on from where the nose wheel now is, joining the line smoothly
+        const rest=[W.N.slice()]; for(let i=0;i<P.pts.length;i++) if(P.cum[i]>s0+3) rest.push(P.pts[i]);
+        const keep={wl:a.wl}; startPath(a,rest,P.o); if(!a.path) a.path=P; a.wl=keep.wl; }
+      return true; }
     const [N]=pathPos(P,P.s); let d=[N[0]-W.M[0],N[1]-W.M[1]], L=Math.hypot(d[0],d[1]);
     if(L<1e-6){ d=hv(a.hdg); L=1; } W.N=N; W.M=[N[0]-d[0]/L*wb,N[1]-d[1]/L*wb]; }
   a.hdg=brg(W.M,W.N); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; return false; }
