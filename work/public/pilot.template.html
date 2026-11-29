@@ -43,7 +43,7 @@
   /* strips */
   #cardStrips{min-height:160px;display:flex;flex-direction:column}
   #strips{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:120px;max-height:42vh}
-  .strip{flex:none;display:grid;grid-template-columns:5px 1fr 34px;background:#16263f;border:1px solid #24395c;border-radius:8px;cursor:pointer;font:12px ui-monospace,Menlo,monospace;min-height:54px;overflow:hidden}
+  .strip{flex:none;display:grid;grid-template-columns:5px 1fr 30px 34px;background:#16263f;border:1px solid #24395c;border-radius:8px;cursor:pointer;font:12px ui-monospace,Menlo,monospace;min-height:54px;overflow:hidden}
   .strip:hover{border-color:#36507a}
   .strip.sel{outline:2px solid var(--acc);outline-offset:-1px;background:#19304f}
   .strip.dep .bar{background:#22c55e} .strip.arr .bar{background:#facc15} .strip.ovf .bar{background:#60a5fa} .strip.veh .bar{background:#cbd5e1}
@@ -53,6 +53,9 @@
   .strip .m{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .strip .st{display:grid;place-items:center;background:#b91c1c}
   .strip .st svg{width:18px;height:18px}
+  .strip .frz{display:grid;place-items:center;background:#0f1b2e;border:0;border-left:1px solid #24395c;color:#cfe3f5;font-size:14px;cursor:pointer;padding:0}
+  .strip .frz:hover{background:#24395c;color:#fff}
+  .strip.frozen{opacity:.75;background:repeating-linear-gradient(135deg,#16263f 0 8px,#1b2c47 8px 16px)} .strip.frozen .frz{background:#b45309;color:#fff}
   .strip .st.air{background:#1d4ed8} .strip .st.gnd{background:#15803d} .strip .st.veh{background:#475569}
   /* commands (under strips) */
   .fms{background:#0c2a3c;border:1px solid #2f6f8c;border-radius:10px;padding:8px;font:12px ui-monospace,Menlo,monospace}
@@ -1124,7 +1127,7 @@ function stepCrash(a,dt){ if(a.air){ a.alt=Math.max(ELEV,a.alt-50*dt); if(a.alt<
 // dtA: real-time step for aircraft in the air and on the runway (Omar: airborne traffic was far too fast at ×2)
 function simStep(dtG,dtA){ if(dtA==null) dtA=dtG;
   for(const a of TR){ const dt=(a.air||a.mode==='tkof'||a.mode==='rto'||a.mode==='rollout')?dtA:dtG;
-    if(a.mode==='hold-taxi') continue;
+    if(a.frozen||a.mode==='hold-taxi') continue;
     if(a.mode==='crash'){ stepCrash(a,dt); continue; }
     if(!a.air&&a.mode!=='tkof'&&a.pitch){ a.tdHold=(a.tdHold||0)-dt; if(a.tdHold<=0) a.pitch=Math.max(0,a.pitch-1.6*dt); }   // main gear first, nose wheel comes down ~1.5 s later
     if(a.tug) stepTug(a,dt);
@@ -1334,13 +1337,15 @@ function renderStrips(){
   if(!TR.length){ el.innerHTML='<div class="empty">Henüz trafik yok. Sol üstteki menüden <b>Add aircraft</b> veya <b>Add vehicle</b> seç.</div>'; return; }
   const ac=TR.filter(a=>a.kind==='ac'), vh=TR.filter(a=>a.kind==='veh');
   const one=a=>{ const c=stripClass(a), stc=a.kind==='veh'?'veh':a.air?'air':a.mode==='parked'?'':'gnd';
-    return `<div class="strip ${c} ${a===SEL?'sel':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
+    return `<div class="strip ${c} ${a===SEL?'sel':''} ${a.frozen?'frozen':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
       <span class="cs">${a.cs}</span><span class="r">${a.kind==='veh'?a.type:a.type+' '+a.rules}</span>
       <span class="m">${a.kind==='veh'?'':`${a.adep||'----'}→${a.ades||'----'} ${a.rwy}`}</span><span class="r">${a.kind==='veh'?'':a.ssr}</span>
-      <span class="m" style="grid-column:1/-1">${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}</span></div>
-      <div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
+      <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}</span></div>
+      <button class="frz" data-frz="${a.id}" title="${a.frozen?'Devam ettir':'Bu uçağı durdur'}">${a.frozen?'<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>':'<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/></svg>'}</button><div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
   el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'');
   el.querySelectorAll('.strip').forEach(s=>s.onclick=()=>select(TR.find(a=>a.id===s.dataset.id)));
+  // per-aircraft pause / run: freezes only this aircraft (in the air it holds its position, heading and level), the rest of the scenario keeps running
+  el.querySelectorAll('.frz').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const a=TR.find(x=>x.id===b.dataset.frz); if(!a) return; a.frozen=!a.frozen; renderStrips(); if(a===SEL) renderFMS(); });
 }
 function select(a){ SEL=a||null; renderStrips(); renderFMS(); }
 function renderFMS(){
