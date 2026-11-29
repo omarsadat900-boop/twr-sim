@@ -765,16 +765,15 @@ function wheelStep(a,P,dt,s0){
     // the airframe turns round a point on the main-gear axle (nose wheel at full steering, inner main gear almost
     // still), never round the nose wheel: the main wheels only roll forward, they don't slide sideways
     if(!(P.o&&P.o.noPivot)&&(P.pivot||Math.abs(dh)>100)&&P.cum.at(-1)-s0>3){ P.s=s0; P.pivot=true;
-      // aim: a point on the line ~15 m from the nose wheel, past the nearest one (so it does not chase points behind it)
-      let j0=0; { let bd=1e9; for(let i=0;i<P.pts.length;i++){ if(P.cum[i]<s0) continue; const d=dist(P.pts[i],W.N); if(d<bd){ bd=d; j0=i; } } }
-      let jt=P.pts.length-1; for(let i=j0+1;i<P.pts.length;i++) if(dist(P.pts[i],W.N)>15){ jt=i; break; }
-      const dh2=norm180(brg(W.N,P.pts[jt])-a.hdg), rate=clamp(40-len(a)*0.45,8,30), sg=P.pivSg||(P.pivSg=Math.sign(dh2)||1), turnLeft=norm180(dh2*sg+360)<0?0:((dh2*sg+360)%360), da=sg*Math.min(turnLeft,rate*dt);
+      // aim: a fixed point on the line one wheelbase + 15 m ahead, chosen once when the turn starts (a moving aim made it wiggle); the airframe turns until it heads that way
+      if(!P.pivT){ const e=P.cum.at(-1); let k=P.pts.length-1; for(let i=0;i<P.pts.length;i++) if(P.cum[i]>=Math.min(e,s0+wb+15)){ k=i; break; } P.pivK=k; P.pivT=P.pts[k]; P.pivH=brg(W.N,P.pivT); }
+      const jt=P.pivK; const dh2=norm180(P.pivH-a.hdg), rate=clamp(40-len(a)*0.45,8,30), sg=P.pivSg||(P.pivSg=Math.sign(dh2)||1), tl0=((dh2*sg)%360+360)%360, turnLeft=tl0>340?0:tl0, da=sg*Math.min(turnLeft,rate*dt);
       const r=hv(a.hdg+90*sg), C=[W.M[0]+r[0]*wb*0.3,W.M[1]+r[1]*wb*0.3], c=Math.cos(-da*D2R), sn=Math.sin(-da*D2R);
       const rot=q=>{ const x=q[0]-C[0], y=q[1]-C[1]; return [C[0]+x*c-y*sn, C[1]+x*sn+y*c]; };
       W.M=rot(W.M); W.N=rot(W.N); a.hdg=norm360(a.hdg+da); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; a.ias=Math.min(a.ias,3);
       // turned round: taxi on ONCE from where the nose wheel now is, joining the line smoothly; the new path never
       // pivots again (re-triggering used to eat the route and draw loops)
-      if(turnLeft-Math.abs(da)<=30){ const rest=[W.N.slice()]; for(let i=jt;i<P.pts.length;i++) rest.push(P.pts[i]);
+      if(turnLeft-Math.abs(da)<=30){ const rest=[W.N.slice()], fh=hv(a.hdg); let i0=jt; for(let i=0;i<jt;i++){ if(P.cum[i]<s0) continue; const v=[P.pts[i][0]-W.N[0],P.pts[i][1]-W.N[1]]; if(v[0]*fh[0]+v[1]*fh[1]>5){ i0=i; break; } } for(let i=i0;i<P.pts.length;i++) rest.push(P.pts[i]);
         const keep={wl:a.wl}; startPath(a,rest,{...P.o,noPivot:true}); if(!a.path) a.path=P; a.wl=keep.wl; }
       return true; }
     const [N]=pathPos(P,P.s); let d=[N[0]-W.M[0],N[1]-W.M[1]], L=Math.hypot(d[0],d[1]);
