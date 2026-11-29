@@ -9,6 +9,7 @@
 # Footprints are real; heights are mostly ESTIMATED (Overture has a height for <0.1 % of them here): from floors when
 # known, else from the building class and footprint size.
 import json, math, re, os, sys, base64, struct, hashlib
+import shapely.affinity
 import numpy as np, requests, fsspec, pyarrow as pa, pyarrow.parquet as pq, pyarrow.compute as pc, shapely, shapely.wkb as wkb
 from shapely.geometry import Point, Polygon
 from shapely.strtree import STRtree
@@ -52,15 +53,52 @@ infra = list(rows('base', 'infrastructure'))
 aero = next(r['g'] for r in infra if r['class'] == 'international_airport')
 aprons = [r['g'] for r in infra if r['class'] == 'apron']; AT = STRtree(aprons)
 def on_apron(x, y): p = Point(x, y); return any(aprons[i].contains(p) for i in AT.query(p))
+# ---------------- local registration fixes ----------------
+# The sim's Apron 7 (from the chart) sits ~100 m NE of where OSM/imagery has it, so the hangars behind it landed on its
+# stands. Buildings around that apron are carried along with it: a similarity transform fitted on the 4 apron corners.
+def fit_sim(src, dst):
+    A = []; b = []
+    for (x, y), (u, v) in zip(src, dst): A += [[x, -y, 1, 0], [y, x, 0, 1]]; b += [u, v]
+    a_, b_, tx, ty = np.linalg.lstsq(np.array(A, float), np.array(b, float), rcond=None)[0]
+    return lambda x, y: (a_ * x - b_ * y + tx, b_ * x + a_ * y + ty)
+FIX = []
+a7 = next((r['g'] for r in infra if r['class'] == 'apron' and name(r) == 'Apron 7'), None)
+if a7 is not None:
+    ours = [q for q in d['pavement'] if Polygon(q).buffer(0).distance(Point(600, 1800)) < 50]
+    if ours:
+        oc = list(Polygon(ours[0]).exterior.coords)[:-1]; sc = list(a7.minimum_rotated_rectangle.exterior.coords)[:-1]
+        pairs_ = [(p_, min(oc, key=lambda q: math.dist(p_, q))) for p_ in sc]
+        FIX.append((a7.buffer(160), fit_sim([p_ for p_, q in pairs_], [q for p_, q in pairs_])))
+def fixpt(x, y):
+    for zone, f in FIX:
+        if zone.contains(Point(x, y)): return f(x, y)
+    return x, y
+def fixgeom(g):
+    for zone, f in FIX:
+        if zone.contains(g.centroid): return shapely.transform(g, lambda c: np.array([f(x, y) for x, y in c]))
+    return g
+# buildings that still stand on the sim's apron/taxiway surface are pushed straight back off it (6 m clear of the edge)
+PAVE = shapely.union_all([Polygon(q).buffer(0) for q in d['pavement']])
+def clear_pavement(g):
+    if g.area > 30000 or g.intersection(PAVE).area < 0.02 * g.area: return g
+    for _ in range(3):
+        if not g.intersects(PAVE.buffer(5.9)): break
+        bd = PAVE.boundary; c = g.centroid; q = bd.interpolate(bd.project(c))           # nearest edge point of the pavement
+        e1 = bd.interpolate(bd.project(c) - 3); e2 = bd.interpolate(bd.project(c) + 3); ex, ey = e2.x - e1.x, e2.y - e1.y; l = math.hypot(ex, ey) or 1
+        nx, ny = -ey / l, ex / l
+        if PAVE.contains(Point(q.x + nx * 2, q.y + ny * 2)): nx, ny = -nx, -ny            # point the normal away from the pavement
+        depth = max(((x - q.x) * -nx + (y - q.y) * -ny) for x, y in g.exterior.coords)    # deepest corner inside the edge line
+        g = shapely.affinity.translate(g, nx * (depth + 6), ny * (depth + 6))
+    return g
 # ---------------- buildings ----------------
 HOUSEC = {None, 'house', 'residential', 'detached', 'semidetached_house', 'farm', 'bungalow', 'cabin', 'shed', 'garage', 'hut', 'roof', 'stable', 'barn', 'farm_auxiliary'}
 BLOCKC = {'apartments', 'school', 'college', 'university', 'dormitory', 'hotel', 'office', 'commercial', 'retail', 'civic', 'public', 'hospital', 'government', 'kindergarten', 'supermarket', 'transportation', 'train_station'}
 INDC = {'industrial', 'warehouse', 'manufacture', 'factory', 'service', 'storage', 'garages', 'parking'}
 houses, polys, names = [], [], []
 for r in rows('buildings', 'building'):
-    g = r['g']
+    g = fixgeom(r['g'])
     if g.geom_type != 'Polygon' or not inR(g.centroid): continue
-    g = g.simplify(0.4); A = g.area
+    g = clear_pavement(g.simplify(0.4)); A = g.area
     if A < 12: continue
     cls, nm_, k = r['class'], name(r), hsh(r['id'])
     if r['height'] and (r['height'] <= 30 or A < 400): h = float(r['height'])   # a tall height on a big footprint is a tower tagged on its base building
