@@ -418,7 +418,7 @@ const X0=-450, X1=2650, Y0=-700, Y1=3450, R=1;
   g.fillStyle='#6f7272'; poly(T4.park); g.fill();
   const tex=new THREE.CanvasTexture(c); tex.anisotropy=renderer.capabilities.getMaxAnisotropy(); tex.minFilter=THREE.LinearMipmapLinearFilter;
   const geo=new THREE.PlaneGeometry(X1-X0,Y1-Y0); geo.rotateX(-Math.PI/2);
-  const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:tex,alphaTest:GROUND?0.5:0})); m.position.set((X0+X1)/2,0,-(Y0+Y1)/2); scene.add(m); NIGHT_MATS.push(m.material);
+  const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:tex,transparent:!!GROUND,alphaTest:GROUND?0.02:0})); m.position.set((X0+X1)/2,0,-(Y0+Y1)/2); m.renderOrder=-1; scene.add(m); NIGHT_MATS.push(m.material);
   // the grass is transparent here: the terrain below (draped with the Sentinel-2 image) shows the real ground
   if(TERR) terrainMesh(TERR,X0,X1,Y0,Y1); else { const g2=new THREE.PlaneGeometry(2*22*NM,2*22*NM); g2.rotateX(-Math.PI/2); const p=new THREE.Mesh(g2,new THREE.MeshBasicMaterial({color:'#8c8162'})); p.position.set(TOWER.x,-0.6,-TOWER.y); scene.add(p); NIGHT_MATS.push(p.material); }
 }
@@ -756,7 +756,7 @@ const PBBS=[], GATE_MASTS=[];
     g.fillStyle='#111'; g.font='bold 84px Arial, Helvetica, sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(id),96,70);
     const t=new THREE.CanvasTexture(c); t.anisotropy=aniso; return t; };
   const white=LM({color:'#eef0f1'}), roofG=LM({color:'#6d7479'}), dark=LM({color:'#4a5056'}), rubber=LM({color:'#232527'}), steel=LM({color:'#9aa1a6'}),
-        glass=LM({color:'#2b3c48'}), endM=LM({color:'#c9ced2'}), pcaM=LM({color:'#d5d9dc'}), hoseM=LM({color:'#e2b21f'}),
+        glass=LM({color:'#2b3c48'}), endM=LM({color:'#c9ced2'}), pcaM=LM({color:'#d5d9dc'}), mouthM=LM({color:'#22272c'}), plateM=LM({map:hazT}), hoseM=LM({color:'#e2b21f'}),
         stepM=LM({map:cTex(32,64,(g,W,H)=>{ g.fillStyle='#596168'; g.fillRect(0,0,W,H); g.fillStyle='#8a939a'; for(let y=0;y<H;y+=8) g.fillRect(0,y,W,3); })}), drumM=LM({color:'#e4e7e9'}), hazM=LM({map:hazT}), belM=LM({map:belT}), yel=LM({color:'#f4c414'});
   // facade line of the traced terminal (pier + its straight east end)
   const facSegs=[]; for(let i=0;i<T4P.length-1;i++) facSegs.push([T4P[i].p,T4P[i+1].p]); facSegs.push([T4.east[0],T4.east[1]]);
@@ -804,8 +804,14 @@ const PBBS=[], GATE_MASTS=[];
     const cab=new THREE.Group(); { const b=new THREE.Mesh(new THREE.BoxGeometry(4.6,3.6,3.8),[endM,endM,white,dark,endM,endM]); cab.add(b);
       const w=new THREE.Mesh(new THREE.BoxGeometry(4.7,0.9,3.9),glass); w.position.y=0.75; cab.add(w);
       const hood=new THREE.Mesh(new THREE.BoxGeometry(4.9,0.3,4.3),white); hood.position.y=1.95; cab.add(hood);
-      const bel=new THREE.Mesh(new THREE.BoxGeometry(4.0,3.9,1.1),belM); bel.position.z=-2.4; cab.add(bel);
-      const sill=new THREE.Mesh(new THREE.BoxGeometry(4.2,0.35,0.6),rubber); sill.position.set(0,-1.75,-3.1); cab.add(sill); }
+      // the mouth toward the aircraft (local -z): a dark doorway in the cab front framed in yellow/black, a black accordion
+      // canopy (top and both sides) that closes round the aircraft door, and the yellow/black floor plate (bumper) under it
+      const op=new THREE.Mesh(new THREE.PlaneGeometry(2.4,2.6),mouthM); op.position.set(0,-0.35,-1.91); op.rotation.y=Math.PI; cab.add(op);
+      for(const [w,h2,x2,y2] of [[2.8,0.22,0,0.99],[0.22,2.8,-1.31,-0.35],[0.22,2.8,1.31,-0.35]]){ const fr=new THREE.Mesh(new THREE.BoxGeometry(w,h2,0.1),hazM); fr.position.set(x2,y2,-1.93); cab.add(fr); }
+      const ct=new THREE.Mesh(new THREE.BoxGeometry(3.9,0.55,1.7),belM); ct.position.set(0,1.45,-2.75); cab.add(ct);
+      for(const sx of [-1.68,1.68]){ const cs=new THREE.Mesh(new THREE.BoxGeometry(0.55,3.15,1.7),belM); cs.position.set(sx,-0.15,-2.75); cab.add(cs); }
+      const fp=new THREE.Mesh(new THREE.BoxGeometry(3.4,0.22,1.5),plateM); fp.position.set(0,-1.75,-2.7); cab.add(fp);
+      const bump=new THREE.Mesh(new THREE.BoxGeometry(3.4,0.3,0.3),rubber); bump.position.set(0,-1.6,-3.5); cab.add(bump); }
     // service stair from the cab's side door down to the apron (its length follows the cab height), with a landing and a handrail
     const stair={ land:new THREE.Mesh(new THREE.BoxGeometry(1.5,0.15,1.6),dark), flight:new THREE.Mesh(new THREE.BoxGeometry(1.1,0.25,1),stepM), rail:new THREE.Mesh(new THREE.BoxGeometry(0.08,0.08,1),steel) };
     stair.land.position.set(3.05,-1.8,0.6); cab.add(stair.land,stair.flight,stair.rail);
@@ -833,7 +839,7 @@ function pbbFrame(dt){ const k=1-Math.exp(-dt*0.5);
       if(Math.hypot(nw[0]-B.xy[0],nw[1]-B.xy[1])>4) return;
       // the aircraft is drawn TRAFFIC_SCALE times larger, anchored on the nose wheel: its forward left door is at
       // nose wheel + (nose-wheel-from-tip - door-from-tip) * scale, and the fuselage side is at radius * scale
-      const ks=o.g.scale.x||1, door=Math.max(2.5,S.L*0.12), d=ks*((S.gear.nose||5)-door), side=ks*(S.R||2)+2.9;
+      const ks=o.g.scale.x||1, door=Math.max(2.5,S.L*0.12), d=ks*((S.gear.nose||5)-door), side=ks*(S.R||2)+3.4;
       goal=[nw[0]+B.f[0]*d+B.l[0]*side,nw[1]+B.f[1]*d+B.l[1]*side]; gh=Math.max(1.8,ks*((S.gear.h||2)+(S.R||2)*0.55))-1.3; docked=true; });
     const c=B.cur; c.p[0]+=(goal[0]-c.p[0])*k; c.p[1]+=(goal[1]-c.p[1])*k; c.h+=(gh-c.h)*k;
     const dx=c.p[0]-B.R[0], dy=c.p[1]-B.R[1], L=Math.max(6,Math.hypot(dx,dy)), yaw=Math.atan2(dx,-dy), pitch=Math.atan2(c.h-B.deck,L), ux=dx/L, uy=dy/L;
