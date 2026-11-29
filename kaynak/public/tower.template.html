@@ -1079,7 +1079,8 @@ function trafficFrame(now){
     // render a little in the past and interpolate between the two samples around that moment (smooth on any network)
     const rt=wall-CLK.off-INTERP_MS, B=o.buf; let x,y,al,hd;
     let i=B.length-1; while(i>0&&B[i].ts>rt) i--;
-    if(i===B.length-1||B[i].ts>rt){ const s=B[i], ex=Math.max(0,Math.min(0.5,(rt-s.ts)/1000)); x=s.p[0]+s.v[0]*ex; y=s.p[1]+s.v[1]*ex; al=s.alt+s.vz*ex; hd=s.h; }
+    if(i===B.length-1||B[i].ts>rt){ const s=B[i], ex=Math.max(0,Math.min(0.5,(rt-s.ts)/1000)); x=s.p[0]+s.v[0]*ex; y=s.p[1]+s.v[1]*ex; al=s.alt+s.vz*ex; hd=s.h;
+      if(i>0&&(s.v[0]||s.v[1])){ const q=B[i-1], dts=(s.ts-q.ts)/1000; if(dts>0.02&&dts<3) hd+=((((s.h-q.h)%360)+540)%360-180)/dts*ex; } }   // keep turning while ahead of the samples, as the position does
     else { const s=B[i], n=B[i+1], f=(rt-s.ts)/Math.max(1,n.ts-s.ts); x=s.p[0]+(n.p[0]-s.p[0])*f; y=s.p[1]+(n.p[1]-s.p[1])*f; al=s.alt+(n.alt-s.alt)*f; hd=s.h+((((n.h-s.h)%360)+540)%360-180)*f; }
     if(!o.r){ o.r=[x,y]; o.ra=al; o.rh=hd; } else { o.r[0]=x; o.r[1]=y; o.ra=al; o.rh=hd; }
     const h=a.kind==='veh'?0:Math.max(0,(o.ra-DATA.elev_ft)*0.3048);
@@ -1096,7 +1097,19 @@ function trafficFrame(now){
     if(a.kind==='ac'&&SP&&SP.gear){ const d=(SP.L/2-SP.gear.nose)*(1-TRAFFIC_SCALE), hr=o.rh*Math.PI/180; ax+=Math.sin(hr)*d; ay+=Math.cos(hr)*d; }
     o.g.rotation.order='YXZ'; o.g.position.set(ax,h+(h<3&&a.kind==='ac'?Math.max(0,zm*Math.sin(pr))*TRAFFIC_SCALE:0),-ay);
     { const W=o.g.userData.wheels; if(W&&W.length){ const lp=o.lp||[ax,ay], dd=Math.hypot(ax-lp[0],ay-lp[1]); o.lp=[ax,ay];
-        if(dd<50&&h<1){ const fwd=Math.sin(o.rh*Math.PI/180)*(ax-lp[0])+Math.cos(o.rh*Math.PI/180)*(ay-lp[1])>=0?1:-1; for(const w of W) w.n.rotation.z+=fwd*dd/(w.r*TRAFFIC_SCALE); } } } o.g.rotation.y=-o.rh*Math.PI/180; o.g.rotation.x=a.kind==='ac'?pr:0; o.g.rotation.z=a.kind==='ac'?-o.rb*Math.PI/180:0;   // bank into air turns (right turn = right wing down)
+        if(dd<50&&h<1){ const fwd=Math.sin(o.rh*Math.PI/180)*(ax-lp[0])+Math.cos(o.rh*Math.PI/180)*(ay-lp[1])>=0?1:-1; for(const w of W) w.n.rotation.z+=fwd*dd/(w.r*TRAFFIC_SCALE); } }
+      // nose-wheel steering angle = angle between the way the nose wheel is actually rolling and the fuselage axis
+      // (taxi turns, pushback with the tug, pivot turns); held while stopped, eased so it doesn't flicker
+      const NS=o.g.userData.nsteer; if(NS&&SP&&SP.gear){ const hr=o.rh*Math.PI/180, d0=SP.L/2-SP.gear.nose, wb=Math.max(2,SP.gear.main-SP.gear.nose), N=[o.r[0]+Math.sin(hr)*d0,o.r[1]+Math.cos(hr)*d0];
+        // rigid-body steering: the aircraft yaws about the main axle, so sin(steer) = wheelbase x heading change / distance the nose wheel rolled
+        // (sign flips when rolling backwards). Measured over every ~1.5 m of rolling, so it does not jitter between network samples; a pivot gives ~90°.
+        // Shown 1.4x so the turn reads clearly from the tower.
+        const W=o.nsw||(o.nsw={p:N,h:o.rh}), vx=N[0]-W.p[0], vy=N[1]-W.p[1], dl=Math.hypot(vx,vy);
+        if(dl>30||h>=1){ o.nsw={p:N,h:o.rh}; if(h>=1) o.nstT=0; }
+        else if(dl>1.5&&W.back!=null&&(vx*Math.sin(hr)+vy*Math.cos(hr)<0)!==W.back){ o.nsw={p:N,h:o.rh,back:!W.back}; }   // a jump the other way (not a real stop-and-reverse): ignore
+        else if(dl>1.5){ const dpsi=((((o.rh-W.h)%360)+540)%360-180)*Math.PI/180, f=[Math.sin(hr),Math.cos(hr)], back=vx*f[0]+vy*f[1]<0;
+          const sn=Math.max(-1,Math.min(1,wb*dpsi/dl)); o.nstT=Math.max(-1.3,Math.min(1.3,(back?-1:1)*Math.asin(sn)*1.4)); o.nsw={p:N,h:o.rh,back}; }
+        o.nst=(o.nst||0)+((o.nstT||0)-(o.nst||0))*Math.min(1,dt*3); NS.rotation.y=-o.nst; } } o.g.rotation.y=-o.rh*Math.PI/180; o.g.rotation.x=a.kind==='ac'?pr:0; o.g.rotation.z=a.kind==='ac'?-o.rb*Math.PI/180:0;   // bank into air turns (right turn = right wing down)
     // traffic is drawn a fixed 20% larger; zooming in or out does not change its size
     const gs=a.kind==='veh'?(a.type==='Passenger bus'?BUS_SCALE:VEH_SCALE):TRAFFIC_SCALE; o.g.scale.setScalar(gs);
     if(a.kind==='ac') tugFrame(o,a,SP,now,dt);
