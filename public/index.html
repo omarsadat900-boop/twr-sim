@@ -55,7 +55,7 @@ body{margin:0;background:#9fb9cf;color:var(--paper);font-family:var(--body);over
 .card h2{margin:0;font:700 26px var(--display);letter-spacing:.03em}
 .card p{margin:0;line-height:1.5;color:#334657}
 .card label{display:grid;gap:5px;font:600 13px var(--body)}
-.card input,.card select{font:15px var(--body);padding:9px 10px;border:1px solid #b9c6d2;border-radius:8px;color:var(--ink);background:#fff}
+.card input,.card select{min-width:0;width:100%;box-sizing:border-box;font:15px var(--body);padding:9px 10px;border:1px solid #b9c6d2;border-radius:8px;color:var(--ink);background:#fff}
 .card .acts{display:flex;justify-content:flex-end;gap:8px}
 .btn{font:600 14px var(--body);border-radius:8px;padding:9px 14px;cursor:pointer;border:1px solid #b9c6d2;background:#fff;color:var(--ink)}
 .btn.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -125,13 +125,28 @@ body{margin:0;background:#9fb9cf;color:var(--paper);font-family:var(--body);over
   <div class="acts"><button class="btn" type="button" id="authCancel" data-t="cancel">Vazgeç</button><button class="btn pri" type="submit" id="authGo">Kayıt ol</button></div>
 </form></div>
 
-<div class="veil" id="dlgGoogle" hidden><div class="card">
-  <h2 data-t="gTitle">Google ile giriş</h2>
-  <p id="gBody" data-t="gBody">Google hesabınla giriş yap. İlk girişte hesabın kaydedilir.</p>
-  <div id="gBtn" style="min-height:44px;display:flex;justify-content:center"></div>
-  <div class="err" id="gErr"></div>
-  <div class="acts"><button class="btn" type="button" id="gCancel" data-t="cancel">Vazgeç</button></div>
-</div></div>
+<div class="veil" id="dlgAcc" hidden><form class="card" id="fAcc" novalidate style="max-height:calc(100dvh - 32px);overflow:auto">
+  <h2 id="accTitle">Kayıt ol</h2>
+  <p id="accBody" style="font-size:14px"></p>
+  <div id="accReg" style="display:grid;gap:14px">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <label><span data-t="first">Ad</span><input id="aFirst" autocomplete="given-name" maxlength="30"></label>
+      <label><span data-t="last">Soyad</span><input id="aLast" autocomplete="family-name" maxlength="30"></label>
+    </div>
+  </div>
+  <label><span data-t="email">E-posta</span><input id="aEmail" type="email" autocomplete="email" maxlength="120"></label>
+  <label><span data-t="password">Şifre</span><input id="aPw" type="password" autocomplete="current-password" maxlength="200"></label>
+  <div id="accReg2" style="display:grid;gap:14px">
+    <label><span data-t="password2">Şifre (tekrar)</span><input id="aPw2" type="password" autocomplete="new-password" maxlength="200"></label>
+    <label id="rowOwner" hidden><span data-t="ownercode">Sahip kurulum kodu</span><input id="aOwner" type="password" autocomplete="off"></label>
+    <div id="aCaptcha" style="min-height:0"></div>
+  </div>
+  <div class="err" id="accErr" role="alert"></div>
+  <div class="acts" style="justify-content:space-between;align-items:center;flex-wrap:wrap">
+    <button class="btn" type="button" id="accSwitch" style="border:none;padding-left:0;text-decoration:underline"></button>
+    <span style="display:flex;gap:8px"><button class="btn" type="button" id="accCancel" data-t="cancel">Vazgeç</button><button class="btn pri" type="submit" id="accGo">Kayıt ol</button></span>
+  </div>
+</form></div>
 <div class="veil" id="dlgWait" hidden><div class="card" aria-live="polite">
   <h2 id="wTitle" data-t="wTitle">Onay bekleniyor</h2>
   <p id="wBody"></p>
@@ -156,22 +171,34 @@ const T={
      pilotTitle:'Pilot (Instructor)',pilotBody:'Pilot her zaman instructor\'dır: trafiği o yönetir, hava durumunu o ayarlar. Pilot ekranı bir sonraki adımda hazırlanacak.',
      note:'LTAC Esenboğa kule simülatörü. Bütün trafik gerçek kişiler tarafından uçurulur.',
      errUser:'Kullanıcı adı girin.',errName:'Ad soyad girin.',errNo:'Bu kullanıcı adıyla kayıt yok. Önce kayıt olun.',errTaken:'Bu kullanıcı adı alınmış.',
-     gsignin:'Google ile giriş',gTitle:'Google ile giriş',gBody:'Google hesabınla giriş yap. İlk girişte hesabın kaydedilir.',gNeed:'Katılmak için önce Google hesabınla giriş yap.',
-     gErr:'Giriş yapılamadı. Tekrar dene.',gLoadErr:'Google giriş penceresi yüklenemedi. Bağlantını kontrol et.',approval:'Sahip onayıyla',owner:'sahip',
+     first:'Ad',last:'Soyad',email:'E-posta',password:'Şifre',password2:'Şifre (tekrar)',ownercode:'Sahip kurulum kodu',
+     regTitle:'Kayıt ol',regBody:'Kaydın Ömer veya Zeynep onayladıktan sonra açılır.',loginTitle:'Giriş yap',loginBody:'',needAcc:'Katılmak için önce giriş yap. Hesabın yoksa kayıt ol.',
+     toLogin:'Hesabın var mı? Giriş yap',toReg:'Hesabın yok mu? Kayıt ol',
+     eName:'Ad ve soyadını yaz.',eEmail:'Geçerli bir e-posta adresi yaz.',ePw:'Şifre en az 8 karakter olmalı.',ePw2:'Şifreler aynı değil.',
+     eCaptcha:'"Ben robot değilim" kutusunu işaretle.',eExists:'Bu e-postayla bir hesap zaten var. Giriş yap.',ePending:'Kaydın henüz onaylanmadı. Ömer veya Zeynep onaylayınca giriş yapabilirsin.',
+     eWrong:'E-posta ya da şifre yanlış.',eSlow:'Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar dene.',eClosed:'Kayıt şu an kapalı (sunucu kurulumu eksik).',
+     eOwnerCode:'Sahip kurulum kodu yanlış.',eNeedOwner:'Bu e-posta bir sahibe ait. Sahip kurulum kodunu yaz.',eServer:'Sunucu hatası. Tekrar dene.',
+     regSent:'Kaydın alındı. Ömer veya Zeynep onaylayınca bu e-posta ve şifreyle giriş yapabileceksin.',approval:'Sahip onayıyla',owner:'sahip',
      wTitle:'Onay bekleniyor',wWait:'İsteğin sahiplere gönderildi. Bir sahip onaylayınca otomatik olarak gireceksin.',wConn:'Sunucuya bağlanılıyor…',
      wNoOwner:'Şu anda çevrimiçi bir sahip yok. Bir sahip oyundayken tekrar dene.',wDenied:'İsteğin reddedildi.',wTimeout:'İsteğe zamanında cevap gelmedi.',
-     wGranted:'Onaylandı, giriliyor…',wLocked:'Google ile giriş henüz kurulmadı. Kurulum bitene kadar oyun kapalı.',retry:'Tekrar dene',wTitleNo:'Giriş yapılamıyor'},
+     wGranted:'Onaylandı, giriliyor…',retry:'Tekrar dene',wTitleNo:'Giriş yapılamıyor'},
  en:{settings:'Settings',account:'Account',signup:'Sign up',signin:'Sign in',signout:'Sign out',joinas:'Join as',nolimit:'No participant limit',
      language:'Language: English',language2:'Language',anim:'Background animation',close:'Close',fullname:'Full name',callsign:'Username',
      localnote:'Accounts are kept in this browser for now. They move to real accounts with the multiplayer server step.',cancel:'Cancel',ok:'OK',
      pilotTitle:'Pilot (Instructor)',pilotBody:'The pilot is always the instructor: they run the traffic and set the weather. The pilot screen is the next step.',
      note:'LTAC Esenboğa tower simulator. All traffic is flown by real people.',
      errUser:'Enter a username.',errName:'Enter your full name.',errNo:'No account with this username. Sign up first.',errTaken:'This username is taken.',
-     gsignin:'Sign in with Google',gTitle:'Sign in with Google',gBody:'Sign in with your Google account. Your account is registered on the first sign-in.',gNeed:'Sign in with your Google account to join.',
-     gErr:'Sign-in failed. Try again.',gLoadErr:'The Google sign-in window could not load. Check your connection.',approval:'Needs owner approval',owner:'owner',
+     first:'First name',last:'Last name',email:'E-mail',password:'Password',password2:'Password (again)',ownercode:'Owner setup code',
+     regTitle:'Sign up',regBody:'Your account opens after Ömer or Zeynep approves it.',loginTitle:'Sign in',loginBody:'',needAcc:'Sign in to join. No account yet? Sign up.',
+     toLogin:'Have an account? Sign in',toReg:'No account? Sign up',
+     eName:'Enter your first and last name.',eEmail:'Enter a valid e-mail address.',ePw:'The password needs at least 8 characters.',ePw2:'The passwords do not match.',
+     eCaptcha:'Tick "I\'m not a robot".',eExists:'An account with this e-mail already exists. Sign in.',ePending:'Your registration is not approved yet. You can sign in once Ömer or Zeynep approves it.',
+     eWrong:'Wrong e-mail or password.',eSlow:'Too many tries. Try again in a few minutes.',eClosed:'Registration is closed right now (server setup incomplete).',
+     eOwnerCode:'Wrong owner setup code.',eNeedOwner:'This e-mail belongs to an owner. Enter the owner setup code.',eServer:'Server error. Try again.',
+     regSent:'Registration received. You can sign in with this e-mail and password once Ömer or Zeynep approves it.',approval:'Needs owner approval',owner:'owner',
      wTitle:'Waiting for approval',wWait:'Your request was sent to the owners. You join automatically once one of them approves.',wConn:'Connecting to the server…',
      wNoOwner:'No owner is online right now. Try again while an owner is in the game.',wDenied:'Your request was declined.',wTimeout:'Nobody answered your request in time.',
-     wGranted:'Approved, joining…',wLocked:'Google sign-in is not set up yet. The game stays closed until it is.',retry:'Try again',wTitleNo:'Can\'t join'}
+     wGranted:'Approved, joining…',retry:'Try again',wTitleNo:'Can\'t join'}
 };
 let lang=store.get('lang','tr');
 function tr(k){ return (T[lang]||T.tr)[k]||k; }
@@ -181,12 +208,11 @@ function applyLang(){ document.documentElement.lang=lang;
 // ---------- account (local) ----------
 let user=store.get('user',null);
 // Google sign-in (when the server has it turned on); otherwise the local account above is used as before.
-const AUTH={on:false,locked:false,clientId:'',me:null};
+const AUTH={on:false,captcha:'',me:null};
 function refreshAcct(){ const s=AUTH.on?!!AUTH.me:!!user;
   document.getElementById('whoName').textContent=AUTH.on?(AUTH.me?AUTH.me.name+(AUTH.me.owner?' ★':''):tr('account')):(s?user.name:tr('account'));
   document.getElementById('acctBtns').hidden=s; document.getElementById('acctOut').hidden=!s;
-  document.getElementById('btnSignUp').hidden=AUTH.on;
-  if(AUTH.on){ document.getElementById('btnSignIn').textContent=tr('gsignin');
+  if(AUTH.on){
     document.querySelectorAll('.join .lim').forEach(el=>el.textContent=AUTH.me&&AUTH.me.owner?tr('nolimit'):tr('approval')); } }
 let authMode='up';
 function openAuth(mode){ authMode=mode; const up=mode==='up';
@@ -203,10 +229,10 @@ document.getElementById('fAuth').addEventListener('submit',e=>{ e.preventDefault
   else if(!acc[u]){ err.textContent=tr('errNo'); return; }
   user={user:u,name:acc[u].name}; store.set('user',user); refreshAcct(); hide('dlgAuth'); });
 document.getElementById('authCancel').onclick=()=>hide('dlgAuth');
-document.getElementById('btnSignUp').onclick=()=>openAuth('up');
-document.getElementById('btnSignIn').onclick=()=>AUTH.on?openGoogle(false):openAuth('in');
+document.getElementById('btnSignUp').onclick=()=>AUTH.on?openAcc('reg'):openAuth('up');
+document.getElementById('btnSignIn').onclick=()=>AUTH.on?openAcc('login'):openAuth('in');
 document.getElementById('btnSignOut').onclick=async()=>{
-  if(AUTH.on){ try{ await fetch('/auth/logout',{method:'POST'}); }catch(e){} try{ google.accounts.id.disableAutoSelect(); }catch(e){} store.set('user',null); location.href='/'; return; }
+  if(AUTH.on){ try{ await fetch('/auth/logout',{method:'POST'}); }catch(e){} store.set('user',null); location.href='/'; return; }
   user=null; store.set('user',null); refreshAcct(); };
 
 // ---------- dialogs ----------
@@ -227,31 +253,53 @@ document.getElementById('btnLang').onclick=()=>{ lang=lang==='tr'?'en':'tr'; sto
 const PAGE={atc:'atc.html',pilot:'pilot.html'};
 let pendingJoin=null;
 function join(role){
-  if(AUTH.locked){ waitRole=null; document.getElementById('wRetry').hidden=true; waitMsg('wLocked','wTitleNo'); show('dlgWait'); return; }
   if(!AUTH.on){ location.href=PAGE[role]; return; }
-  if(!AUTH.me){ pendingJoin=role; openGoogle(true); return; }
+  if(!AUTH.me){ pendingJoin=role; openAcc('login',true); return; }
   if(AUTH.me.owner){ location.href=PAGE[role]; return; }
   askOwners(role);
 }
 document.getElementById('joinAtc').onclick=()=>join('atc');
 document.getElementById('joinPilot').onclick=()=>join('pilot');
-// ---------- Google sign-in ----------
-let gisLoaded=null;
-function loadGis(){ return gisLoaded||(gisLoaded=new Promise((ok,no)=>{ const sc=document.createElement('script');
-  sc.src='https://accounts.google.com/gsi/client'; sc.async=true; sc.onload=ok; sc.onerror=()=>{ gisLoaded=null; no(); }; document.head.appendChild(sc); })); }
-async function openGoogle(forJoin){
-  document.getElementById('gBody').textContent=tr(forJoin?'gNeed':'gBody'); document.getElementById('gErr').textContent='';
-  show('dlgGoogle');
-  try{ await loadGis(); }catch(e){ document.getElementById('gErr').textContent=tr('gLoadErr'); return; }
-  google.accounts.id.initialize({client_id:AUTH.clientId,callback:onGoogle,ux_mode:'popup',cancel_on_tap_outside:true});
-  const el=document.getElementById('gBtn'); el.innerHTML='';
-  google.accounts.id.renderButton(el,{theme:'outline',size:'large',text:'continue_with',shape:'pill',locale:lang}); }
-async function onGoogle(r){
-  try{ const res=await fetch('/auth/google',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:r.credential})});
-    if(!res.ok) throw 0; const j=await res.json(); signedIn(j.me); hide('dlgGoogle');
+// ---------- accounts: register (owner approves) and sign in ----------
+let accMode='login', capId=null, capLoaded=null;
+const $id=id=>document.getElementById(id);
+function loadCaptcha(){ if(!AUTH.captcha) return Promise.resolve(false);
+  return capLoaded||(capLoaded=new Promise((ok,no)=>{ window.__capReady=()=>ok(true); const sc=document.createElement('script');
+    sc.src='https://www.google.com/recaptcha/api.js?onload=__capReady&render=explicit&hl='+lang; sc.async=true; sc.onerror=()=>{ capLoaded=null; no(); }; document.head.appendChild(sc); })); }
+async function openAcc(mode,forJoin){ accMode=mode; const reg=mode==='reg';
+  $id('accTitle').textContent=tr(reg?'regTitle':'loginTitle');
+  $id('accBody').textContent=forJoin&&!reg?tr('needAcc'):reg?tr('regBody'):''; $id('accBody').hidden=!$id('accBody').textContent;
+  $id('accReg').hidden=$id('accReg2').hidden=!reg; $id('accGo').textContent=tr(reg?'signup':'signin');
+  $id('accSwitch').textContent=tr(reg?'toLogin':'toReg'); $id('accErr').textContent=''; $id('accGo').disabled=false;
+  $id('aPw').autocomplete=reg?'new-password':'current-password';
+  show('dlgAcc'); $id(reg?'aFirst':'aEmail').focus();
+  if(reg&&AUTH.captcha){ try{ await loadCaptcha(); if(capId===null) capId=grecaptcha.render('aCaptcha',{sitekey:AUTH.captcha}); else grecaptcha.reset(capId); }
+    catch(e){ $id('accErr').textContent=tr('eServer'); } } }
+$id('accSwitch').onclick=()=>openAcc(accMode==='reg'?'login':'reg');
+$id('accCancel').onclick=()=>{ pendingJoin=null; hide('dlgAcc'); };
+const ERR={name:'eName',email:'eEmail',password:'ePw',captcha:'eCaptcha',exists:'eExists',pending:'ePending',wrong:'eWrong',slow:'eSlow',closed:'eClosed',ownercode:'eOwnerCode',needownercode:'eNeedOwner',server:'eServer'};
+$id('fAcc').addEventListener('submit',async e=>{ e.preventDefault();
+  const err=k=>{ $id('accErr').textContent=tr(k); }, reg=accMode==='reg';
+  const b={email:$id('aEmail').value.trim(),password:$id('aPw').value};
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(b.email)) return err('eEmail');
+  if(reg){ b.first=$id('aFirst').value.trim(); b.last=$id('aLast').value.trim(); b.ownerCode=$id('aOwner').value;
+    if(!b.first||!b.last) return err('eName');
+    if(b.password.length<8) return err('ePw');
+    if(b.password!==$id('aPw2').value) return err('ePw2');
+    if(AUTH.captcha){ b.captcha=capId!==null?grecaptcha.getResponse(capId):''; if(!b.captcha) return err('eCaptcha'); } }
+  else if(!b.password) return err('ePw');
+  $id('accGo').disabled=true;
+  try{ const r=await fetch(reg?'/auth/register':'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+    const j=await r.json().catch(()=>({error:'server'}));
+    if(reg&&AUTH.captcha&&capId!==null) grecaptcha.reset(capId);
+    if(j.error){ if(j.error==='needownercode'||j.error==='ownercode') $id('rowOwner').hidden=false; return err(ERR[j.error]||'eServer'); }
+    if(reg&&j.status==='pending'){ $id('accReg').hidden=$id('accReg2').hidden=true; $id('accBody').hidden=false; $id('accBody').textContent=tr('regSent');
+      $id('accErr').textContent=''; ['aPw','aPw2','aOwner'].forEach(i=>$id(i).value=''); accMode='login'; $id('accTitle').textContent=tr('loginTitle');
+      $id('accGo').textContent=tr('signin'); $id('accSwitch').textContent=tr('toReg'); return; }
+    if(reg){ accMode='login'; return $id('fAcc').requestSubmit(); }        // an owner's own account opens at once: sign in
+    signedIn(j.me); hide('dlgAcc'); ['aPw','aPw2','aOwner'].forEach(i=>$id(i).value='');
     if(pendingJoin){ const role=pendingJoin; pendingJoin=null; join(role); } }
-  catch(e){ document.getElementById('gErr').textContent=tr('gErr'); } }
-document.getElementById('gCancel').onclick=()=>{ pendingJoin=null; hide('dlgGoogle'); };
+  catch(x){ err('eServer'); } finally{ $id('accGo').disabled=false; } });
 function signedIn(me){ AUTH.me=me; store.set('user',{name:me.name,email:me.email}); refreshAcct();
   if(!window.TWRGATE){ const sc=document.createElement('script'); sc.src='/gate.js'; document.body.appendChild(sc); } }
 // ---------- guests: ask an online owner, then go in ----------
@@ -276,8 +324,8 @@ function onGate(m){
 document.getElementById('wCancel').onclick=()=>{ if(window.TWRGATE&&sent) TWRGATE.send({t:'cancel'}); endWait(); waitRole=null; hide('dlgWait'); };
 document.getElementById('wRetry').onclick=()=>askOwners(waitRole);
 document.getElementById('dlgWait').addEventListener('click',e=>{ if(e.target.id==='dlgWait'&&waitRole){ e.stopImmediatePropagation(); } },true);
-fetch('/auth/config').then(r=>r.ok?r.json():null).then(c=>{ if(c&&c.locked) AUTH.locked=true; if(!c||!c.enabled) return;
-  AUTH.on=true; AUTH.clientId=c.clientId; if(c.me) signedIn(c.me); refreshAcct();
+fetch('/auth/config').then(r=>r.ok?r.json():null).then(c=>{ if(!c||!c.enabled) return;
+  AUTH.on=true; AUTH.captcha=c.captcha||''; AUTH.regOpen=c.regOpen; if(c.me) signedIn(c.me); refreshAcct();
   const need=new URLSearchParams(location.search).get('need'); if(need==='atc'||need==='pilot'){ history.replaceState(null,'','/'); join(need); } }).catch(()=>{});
 document.getElementById('fPilot').addEventListener('submit',e=>{ e.preventDefault(); hide('dlgPilot'); });
 

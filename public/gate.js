@@ -60,6 +60,16 @@
       api.send({t:'answer',rid:m.rid,ok:true,perm:{talk:el.querySelector('.pt').checked,control:pc?pc.checked:true}}); };
     el.querySelector('.no').onclick=()=>api.send({t:'answer',rid:m.rid,ok:false});
     box.appendChild(el); cards.set(m.rid,el); beep(); }
+  // new registrations: open the account or turn it down
+  function reg(u){ const key='reg:'+u.email; if(cards.has(key)) return; ensureBox();
+    const el=document.createElement('div'); el.className='gc';
+    el.innerHTML=`<p>Yeni kayıt: <b>${esc(u.name)}</b><br><small>${esc(u.email)}</small></p>
+      <div class="a"><button class="no" type="button">Reddet</button><button class="ok" type="button">Hesabı aç</button></div>`;
+    el.querySelector('.ok').onclick=()=>api.send({t:'account',op:'approve',email:u.email});
+    el.querySelector('.no').onclick=()=>api.send({t:'account',op:'delete',email:u.email});
+    box.appendChild(el); cards.set(key,el); beep(); }
+  function regDone(m){ const el=cards.get('reg:'+m.email); if(!el) return; cards.delete('reg:'+m.email);
+    el.classList.add('done'); el.innerHTML=`<p>${esc(m.email)}: ${m.ok?'hesap açıldı':'kayıt reddedildi'} (${esc(m.by)}).</p>`; setTimeout(()=>el.remove(),3000); }
   function done(m){ const el=cards.get(m.rid); if(!el) return; cards.delete(m.rid);
     const txt=m.ok===true?`Onaylandı (${esc(m.by)}).`:m.ok===false?`Reddedildi (${esc(m.by)}).`:m.why==='timeout'?'İstek zaman aşımına uğradı.':'İstek geri çekildi.';
     el.classList.add('done'); el.innerHTML=`<p>${txt}</p>`; setTimeout(()=>el.remove(),3000); }
@@ -68,7 +78,7 @@
     document.body.appendChild(v); setTimeout(()=>location.href='/',3000); }
 
   // ---------- owners: permission panel ----------
-  let list=[], panel=null, pbtn=null;
+  let list=[], accounts=[], panel=null, pbtn=null;
   function ownerUI(){ if(pbtn) return; ensureBox();
     pbtn=document.createElement('button'); pbtn.id='twrperm-btn'; pbtn.type='button';
     panel=document.createElement('div'); panel.id='twrperm'; panel.hidden=true;
@@ -77,7 +87,8 @@
     render(); }
   function render(){ if(!pbtn) return;
     const guests=list.filter(p=>!p.owner).length;
-    pbtn.textContent=`👥 Yetkiler · ${list.length} kişi`+(guests?` (${guests} misafir)`:'');
+    const pend=accounts.filter(a=>a.status==='pending').length;
+    pbtn.textContent=`👥 Yetkiler · ${list.length} kişi`+(guests?` (${guests} misafir)`:'')+(pend?` · ${pend} kayıt bekliyor`:'');
     if(panel.hidden) return;
     const rows=list.map(p=>{ const pilot=p.role==='pilot';
       const ops=p.owner?'<span style="color:#9fb3c8;font-size:12px">Tam yetki</span>':`
@@ -85,7 +96,16 @@
         ${pilot?`<button data-op="control" data-id="${p.id}" data-v="${p.canControl?0:1}" class="${p.canControl?'on':'off'}" title="Trafik ve hava durumunu değiştirme yetkisi">${p.canControl?'✎ Değiştirebilir':'👁 Sadece izler'}</button>`:''}
         <button data-op="kick" data-id="${p.id}" data-v="1" class="kick" title="Oturumdan çıkar, girme iznini geri al">Çıkar</button>`;
       return `<div class="row"><div class="nm"><b>${esc(p.name)}</b><span class="tag${p.owner?' own':''}">${p.owner?'SAHİP':pilot?'PILOT':'ATC'}</span>${p.talking?' 🔴':''}<small>${esc(p.email||'')}</small></div><div class="ops">${ops}</div></div>`; }).join('');
-    panel.innerHTML=`<h3>Katılımcılar ve yetkiler <small>Girme izni: her girişte onay kartı</small></h3>${rows||'<div class="empty">Henüz kimse oyunda değil.</div>'}`;
+    const accRows=accounts.map(a=>{ const pending=a.status==='pending';
+      const ops=a.owner?'<span style="color:#9fb3c8;font-size:12px">Sahip</span>':pending
+        ?`<button data-acc="delete" data-email="${esc(a.email)}" class="kick">Reddet</button><button data-acc="approve" data-email="${esc(a.email)}" class="on">Hesabı aç</button>`
+        :`<button data-acc="delete" data-email="${esc(a.email)}" class="kick" title="Hesabı siler; kişi tekrar kayıt olup onay beklemek zorunda kalır">Hesabı sil</button>`;
+      return `<div class="row"><div class="nm"><b>${esc(a.name)}</b>${pending?'<span class="tag" style="background:#7a5c12">ONAY BEKLİYOR</span>':''}<small>${esc(a.email)}</small></div><div class="ops">${ops}</div></div>`; }).join('');
+    panel.innerHTML=`<h3>Katılımcılar ve yetkiler <small>Girme izni: her girişte onay kartı</small></h3>${rows||'<div class="empty">Henüz kimse oyunda değil.</div>'}
+      <h3 style="border-top:1px solid #213650">Hesaplar <small>${accounts.length} hesap</small></h3>${accRows||'<div class="empty">Henüz hesap yok.</div>'}`;
+    panel.querySelectorAll('button[data-acc]').forEach(b=>b.onclick=()=>{
+      if(b.dataset.acc==='delete'&&!b.dataset.sure&&!b.classList.contains('kick2')){ b.dataset.sure='1'; b.textContent='Emin misin?'; return; }
+      api.send({t:'account',op:b.dataset.acc,email:b.dataset.email}); });
     panel.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>api.send({t:'admin',op:b.dataset.op,id:b.dataset.id,v:b.dataset.v==='1'})); }
   // ---------- guests: what they may do ----------
   let watching=false;
@@ -110,6 +130,9 @@
     ws.onmessage=e=>{ let m; try{ m=JSON.parse(e.data); }catch(x){ return; }
       if(m.t==='hi'){ hi=m; cards.forEach(el=>el.remove()); cards.clear(); if(m.owner) ownerUI(); }
       if(m.t==='people'){ list=m.list||[]; render(); }
+      if(m.t==='accounts'){ accounts=m.list||[]; render(); }
+      if(m.t==='reg') reg(m.user);
+      if(m.t==='regdone') regDone(m);
       if(m.t==='perm') applyPerm(m.perm);
       if(m.t==='ask') ask(m);
       if(m.t==='askdone') done(m);

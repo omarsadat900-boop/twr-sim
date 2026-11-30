@@ -19,18 +19,20 @@ const server=http.createServer((req,res)=>{
   if(u==='/health'){ res.writeHead(200); return res.end('ok'); }
   const s=AUTH.ENABLED?AUTH.session(req):null;
   // ---- sign-in API ----
-  if(u==='/auth/config') return json(res,200,{enabled:AUTH.ENABLED,locked:AUTH.LOCKED,clientId:AUTH.CLIENT_ID,me:me(s)});
-  if(u==='/auth/google'&&req.method==='POST'){
-    if(!AUTH.ENABLED) return json(res,404,{error:'off'});
-    return readBody(req,async b=>{ try{ const user=await AUTH.verifyGoogle(b.credential);
-        json(res,200,{me:{...user,owner:AUTH.isOwner(user.email)}},{'Set-Cookie':AUTH.makeCookie(user,AUTH.isSecure(req))}); }
-      catch(e){ console.log('google sign-in refused:',e.message); json(res,401,{error:'signin'}); } }); }
+  if(u==='/auth/config') return json(res,200,{enabled:AUTH.ENABLED,regOpen:AUTH.REG_OPEN,captcha:AUTH.CAPTCHA_SITE,me:me(s)});
+  if(u==='/auth/register'&&req.method==='POST'&&AUTH.ENABLED)
+    return readBody(req,async b=>{ try{ const r=await AUTH.register(b,AUTH.clientIp(req)); json(res,r.ok?200:400,r); }
+      catch(e){ console.log('register:',e.message); json(res,500,{error:'server'}); } });
+  if(u==='/auth/login'&&req.method==='POST'&&AUTH.ENABLED)
+    return readBody(req,async b=>{ try{ const r=await AUTH.login(b,AUTH.clientIp(req));
+        if(!r.ok) return json(res,401,r);
+        json(res,200,{me:r.user},{'Set-Cookie':AUTH.makeCookie(r.user,AUTH.isSecure(req))}); }
+      catch(e){ console.log('login:',e.message); json(res,500,{error:'server'}); } });
   if(u==='/auth/logout'&&req.method==='POST') return json(res,200,{ok:true},{'Set-Cookie':AUTH.clearCookie(AUTH.isSecure(req))});
   const f=path.join(PUB,path.normalize(u).replace(/^(\.\.[\/\\])+/,''));
   if(!f.startsWith(PUB)) { res.writeHead(403); return res.end(); }
   // ---- game pages: owners go straight in, everyone else needs an approval for this role ----
   const game=path.extname(f)==='.html'&&path.basename(f)!=='index.html';
-  if(game&&AUTH.LOCKED){ res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}); return res.end('TWR SİM: Google ile giriş henüz kurulmadı. Sunucuda GOOGLE_CLIENT_ID ayarlanana kadar oyun kapalı.'); }
   const gated=game&&AUTH.ENABLED;
   if(gated){ const role=pageRole(path.basename(f));
     if(!s||!(s.owner||AUTH.grantOk(s.email,role))){ res.writeHead(302,{Location:'/?need='+role,'Cache-Control':'no-store'}); return res.end(); } }
@@ -51,7 +53,7 @@ const wss=new WebSocketServer({noServer:true}), gss=new WebSocketServer({noServe
 server.on('upgrade',(req,sock,head)=>{
   const p=(req.url||'').split('?')[0], target=p==='/ws'?wss:p==='/gate'&&AUTH.ENABLED?gss:null;
   const s=AUTH.ENABLED?AUTH.session(req):null;
-  if(!target||AUTH.LOCKED||(AUTH.ENABLED&&!s)){ sock.write('HTTP/1.1 '+(target?'401 Unauthorized':'404 Not Found')+'\r\n\r\n'); return sock.destroy(); }
+  if(!target||(AUTH.ENABLED&&!s)){ sock.write('HTTP/1.1 '+(target?'401 Unauthorized':'404 Not Found')+'\r\n\r\n'); return sock.destroy(); }
   target.handleUpgrade(req,sock,head,ws=>target.emit('connection',ws,req,s));
 });
 gss.on('connection',(ws,req,s)=>AUTH.gateConnection(ws,s));
@@ -93,7 +95,7 @@ wss.on('connection',(ws,req,sess)=>{
       case 'hello': {
         c.name=String(m.name||'Misafir').slice(0,24); c.role=m.role==='pilot'?'pilot':'atc';
         if(AUTH.ENABLED){
-          // signed in: the name comes from the Google account; owners are admins, guests need a live approval for this role
+          // signed in: the name comes from the account; owners are admins, guests need a live approval for this role
           c.name=String(sess.name).slice(0,24);
           if(!sess.owner){ if(c.grant||!AUTH.grantOk(sess.email,c.role)){ send(c,{t:'kicked'}); setTimeout(()=>ws.close(),100); break; }
             c.grant=AUTH.grantUse(sess.email); c.canTalk=c.grant.perm.talk; c.canControl=c.grant.perm.control; }
@@ -122,4 +124,7 @@ wss.on('connection',(ws,req,sess)=>{
 });
 setInterval(()=>clients.forEach(c=>{ if(!c.alive){ c.ws.terminate(); return; } c.alive=false; try{ c.ws.ping(); }catch(e){} }),20000);
 AUTH.setOwnerInGame(()=>[...clients.values()].some(c=>c.sess&&c.sess.owner));
-server.listen(PORT,()=>console.log('TWR SİM server on :'+PORT+(AUTH.ENABLED?' (Google sign-in on, '+AUTH.OWNERS.size+' owner(s))':AUTH.LOCKED?' (LOCKED: GOOGLE_CLIENT_ID missing, game closed)':' (sign-in off, local)')));
+// a deleted account is dropped from the game at once
+AUTH.setKickAccount(email=>clients.forEach(c=>{ if(c.sess&&c.sess.email===email){ send(c,{t:'kicked'}); setTimeout(()=>c.ws.close(),100); } }));
+AUTH.load().then(()=>server.listen(PORT,()=>console.log('TWR SİM server on :'+PORT+(AUTH.ENABLED?' (sign-in on, '+AUTH.OWNERS.size+' owner(s)'+(AUTH.REG_OPEN?'':', registration CLOSED: set RECAPTCHA_SITE_KEY/RECAPTCHA_SECRET')+')':' (sign-in off: NO_SIGNIN=1, local only)'))))
+  .catch(e=>{ console.error('account storage failed:',e.message); process.exit(1); });

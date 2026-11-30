@@ -9,26 +9,23 @@ npm start          # http://localhost:8080
 ```
 Ortam değişkenleri: `PORT` (varsayılan 8080), `ADMIN_KEY` (verilirse yönetici olmak için linke `?key=...` eklenir; verilmezse ilk giren yönetici olur).
 
-## Google ile giriş ve sahip onayı
-`GOOGLE_CLIENT_ID` verilince giriş açılır:
-- Herkes önce Google hesabıyla giriş yapar (ilk giriş = kayıt).
-- `OWNER_EMAILS` listesindeki sahipler onaysız girer ve yönetici olur.
-- Diğer herkes **her girişte** çevrimiçi bir sahibin onayını bekler. Sahip ekranında Onayla/Reddet kartı çıkar; çevrimiçi sahip yoksa giriş yapılamaz.
-- Onay seçilen rol (ATC ya da Pilot) içindir. Bağlantı koparsa 1 dakika içinde yeniden bağlanmak yeni onay istemez; sayfayı kapatıp sonra gelen yeniden onay ister.
-- Sahip birini "Çıkar" ile atarsa onayı da iptal olur.
-- **Yetkiler:** Onay kartında ve sahiplerin ekranındaki "👥 Yetkiler" panelinde her kişi için ayrı ayrı:
-  - Konuşma: açık ya da kapalı (kapalıysa sadece dinler).
-  - Değiştirme (pilot): açık ya da kapalı. Kapalıysa sadece izler; trafik ve hava değişiklikleri sunucuda yok sayılır ve sayfası kilitlenir.
-  - Çıkar: oturumdan atar ve girme iznini geri alır.
-- Son verilen yetkiler bir sonraki istekte hazır gelir (sunucu yeniden başlayana kadar).
+## Hesaplar, sahip onayı ve yetkiler
+Giriş her zaman açıktır. Hesabı olmayan ve onay almayan kimse oyuna giremez.
+- **Kayıt:** Ad, soyad, e-posta, şifre ve "Ben robot değilim" (Google reCAPTCHA v2) isteniyor. Kayıt, bir sahip **Hesabı aç** diyene kadar beklemede kalır; o zamana kadar giriş yapılamaz.
+- **Sahipler** (`OWNER_EMAILS`): Kendi hesaplarını aynı formla bir kez açarlar. Bu sırada `OWNER_SETUP_CODE` kodunu yazmaları gerekir; böylece başkası sahip e-postasıyla kayıt olamaz. Sahipler onaysız girer.
+- **Her giriş:** Sahip olmayanlar her girişte çevrimiçi bir sahibin onayını bekler. Çevrimiçi sahip yoksa giriş yapılamaz.
+- **Yetkiler:** Onay kartında ve "👥 Yetkiler" panelinde ayarlanır: konuşma açık/kapalı; pilotta değiştirme ya da sadece izleme; Çıkar.
+- **Hesaplar:** Aynı panelde bekleyen kayıtlar onaylanır ya da reddedilir. Açık bir hesap silinebilir.
+- Şifreler scrypt ile özetlenir; düz metin saklanmaz. Giriş denemeleri IP ve e-posta başına sınırlıdır.
 
 | Değişken | Açıklama |
 |---|---|
-| `GOOGLE_CLIENT_ID` | Google Cloud Console → APIs & Services → Credentials → OAuth client ID (Web application). Authorized JavaScript origins: sitenin adresi (ör. `https://xxx.onrender.com`) ve yerel deneme için `http://localhost` ile `http://localhost:8080`. |
-| `OWNER_EMAILS` | Sahiplerin Gmail adresleri, virgülle ayrılmış. Depoya yazılmaz, sadece Render'da tutulur. |
-| `SESSION_SECRET` | Uzun rastgele bir metin. Verilmezse sunucu her yeniden başladığında (Render uykudan uyanınca) herkes tekrar giriş yapar. |
-
-`GOOGLE_CLIENT_ID` yoksa: Render'da (veya `REQUIRE_SIGNIN=1` ile) oyun **kapalı** kalır, kimse giremez. Sadece kendi bilgisayarında `npm start` ile çalıştırınca giriş olmadan açılır (ilk giren yönetici).
+| `DATABASE_URL` | Postgres bağlantısı (ör. Neon ücretsiz). Render'ın ücretsiz diski her yeniden başlatmada silindiği için hesaplar burada tutulur. Verilmezse `data/accounts.json` kullanılır (sadece yerel). |
+| `OWNER_EMAILS` | Sahiplerin e-postaları, virgülle ayrılmış. Depoya yazılmaz. |
+| `OWNER_SETUP_CODE` | Sahiplerin ilk kayıtta yazdığı gizli kod. |
+| `RECAPTCHA_SITE_KEY`, `RECAPTCHA_SECRET` | Google reCAPTCHA v2 ("Ben robot değilim" kutusu). Render'da bunlar olmadan yeni kayıt kapalıdır. |
+| `SESSION_SECRET` | Uzun rastgele bir metin. Verilmezse sunucu her yeniden başladığında herkes tekrar giriş yapar. |
+| `NO_SIGNIN=1` | Sadece yerel deneme içindir: girişi kapatır. Render'da etkisi yoktur. |
 
 ## Render
 New → Web Service → bu depo → Build: `npm install`, Start: `npm start`.
