@@ -1,7 +1,7 @@
 // TWR SİM multiplayer server: serves the pages, relays state, WebRTC signalling,
 // half-duplex floor control for PTT (radio) and telephone, and instructor/admin controls.
 'use strict';
-const http=require('http'), fs=require('fs'), path=require('path'), {WebSocketServer}=require('ws');
+const http=require('http'), fs=require('fs'), path=require('path'), zlib=require('zlib'), {WebSocketServer}=require('ws');
 const AUTH=require('./auth');
 const PORT=process.env.PORT||8080, ADMIN_KEY=process.env.ADMIN_KEY||'';
 const PUB=path.join(__dirname,'public');
@@ -12,13 +12,14 @@ const me=s=>s?{email:s.email,name:s.name,owner:s.owner}:null;
 const pageRole=u=>/pilot/i.test(u)?'pilot':'atc';
 function readBody(req,cb){ let b=''; req.on('data',d=>{ b+=d; if(b.length>1e5) req.destroy(); }); req.on('end',()=>{ try{ cb(JSON.parse(b||'{}')); }catch(e){ cb({}); } }); }
 
+const GZ=new Map();
 const server=http.createServer((req,res)=>{
   let u; try{ u=decodeURIComponent((req.url||'/').split('?')[0]); }catch(e){ res.writeHead(400); return res.end(); }
   if(u==='/') u='/index.html';
   if(u==='/health'){ res.writeHead(200); return res.end('ok'); }
   const s=AUTH.ENABLED?AUTH.session(req):null;
   // ---- sign-in API ----
-  if(u==='/auth/config') return json(res,200,{enabled:AUTH.ENABLED,clientId:AUTH.CLIENT_ID,me:me(s)});
+  if(u==='/auth/config') return json(res,200,{enabled:AUTH.ENABLED,locked:AUTH.LOCKED,clientId:AUTH.CLIENT_ID,me:me(s)});
   if(u==='/auth/google'&&req.method==='POST'){
     if(!AUTH.ENABLED) return json(res,404,{error:'off'});
     return readBody(req,async b=>{ try{ const user=await AUTH.verifyGoogle(b.credential);
@@ -28,20 +29,29 @@ const server=http.createServer((req,res)=>{
   const f=path.join(PUB,path.normalize(u).replace(/^(\.\.[\/\\])+/,''));
   if(!f.startsWith(PUB)) { res.writeHead(403); return res.end(); }
   // ---- game pages: owners go straight in, everyone else needs an approval for this role ----
-  const game=AUTH.ENABLED&&path.extname(f)==='.html'&&path.basename(f)!=='index.html';
-  if(game){ const role=pageRole(path.basename(f));
+  const game=path.extname(f)==='.html'&&path.basename(f)!=='index.html';
+  if(game&&AUTH.LOCKED){ res.writeHead(503,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}); return res.end('TWR SİM: Google ile giriş henüz kurulmadı. Sunucuda GOOGLE_CLIENT_ID ayarlanana kadar oyun kapalı.'); }
+  const gated=game&&AUTH.ENABLED;
+  if(gated){ const role=pageRole(path.basename(f));
     if(!s||!(s.owner||AUTH.grantOk(s.email,role))){ res.writeHead(302,{Location:'/?need='+role,'Cache-Control':'no-store'}); return res.end(); } }
-  fs.readFile(f,(e,b)=>{ if(e){ res.writeHead(404); return res.end('not found'); }
-    // the approval cards (owners) and the "session ended" notice (guests) come from /gate.js, added to every game page
-    if(game) b=Buffer.from(b.toString().replace(/<\/body>(?![\s\S]*<\/body>)/i,'<script src="/gate.js"></script></body>'));
-    res.writeHead(200,{'Content-Type':TYPES[path.extname(f)]||'application/octet-stream','Cache-Control':'no-cache'}); res.end(b); });
+  fs.stat(f,(e,st)=>{ if(e||!st.isFile()){ res.writeHead(404); return res.end('not found'); }
+    const ext=path.extname(f), type=TYPES[ext]||'application/octet-stream', tag='"'+st.size.toString(36)+'-'+st.mtimeMs.toString(36)+(gated?'-g':'')+'"';
+    if(req.headers['if-none-match']===tag){ res.writeHead(304,{ETag:tag}); return res.end(); }
+    // text pages are large (the airport, terrain and surroundings are embedded): send them gzipped, compressed once per file version
+    const gz=/gzip/.test(req.headers['accept-encoding']||'')&&/^(text|application\/(javascript|json))/.test(type);
+    const send=b=>{ res.writeHead(200,Object.assign({'Content-Type':type,'Cache-Control':'no-cache',ETag:tag},gz?{'Content-Encoding':'gzip',Vary:'Accept-Encoding'}:{})); res.end(b); };
+    const key=f+(gated?'#g':''), c=GZ.get(key); if(gz&&c&&c.tag===tag) return send(c.b);
+    fs.readFile(f,(e2,b)=>{ if(e2){ res.writeHead(404); return res.end('not found'); }
+      // the approval cards and permission panel (owners) and the watch-only lock (guests) come from /gate.js, added to every game page
+      if(gated) b=Buffer.from(b.toString().replace(/<\/body>(?![\s\S]*<\/body>)/i,'<script src="/gate.js"></script></body>'));
+      if(!gz) return send(b); zlib.gzip(b,{level:6},(e3,z)=>{ if(e3) return send(b); GZ.set(key,{tag,b:z}); send(z); }); }); });
 });
 
 const wss=new WebSocketServer({noServer:true}), gss=new WebSocketServer({noServer:true});
 server.on('upgrade',(req,sock,head)=>{
   const p=(req.url||'').split('?')[0], target=p==='/ws'?wss:p==='/gate'&&AUTH.ENABLED?gss:null;
   const s=AUTH.ENABLED?AUTH.session(req):null;
-  if(!target||(AUTH.ENABLED&&!s)){ sock.write('HTTP/1.1 '+(target?'401 Unauthorized':'404 Not Found')+'\r\n\r\n'); return sock.destroy(); }
+  if(!target||AUTH.LOCKED||(AUTH.ENABLED&&!s)){ sock.write('HTTP/1.1 '+(target?'401 Unauthorized':'404 Not Found')+'\r\n\r\n'); return sock.destroy(); }
   target.handleUpgrade(req,sock,head,ws=>target.emit('connection',ws,req,s));
 });
 gss.on('connection',(ws,req,s)=>AUTH.gateConnection(ws,s));
@@ -112,4 +122,4 @@ wss.on('connection',(ws,req,sess)=>{
 });
 setInterval(()=>clients.forEach(c=>{ if(!c.alive){ c.ws.terminate(); return; } c.alive=false; try{ c.ws.ping(); }catch(e){} }),20000);
 AUTH.setOwnerInGame(()=>[...clients.values()].some(c=>c.sess&&c.sess.owner));
-server.listen(PORT,()=>console.log('TWR SİM server on :'+PORT+(AUTH.ENABLED?' (Google sign-in on, '+AUTH.OWNERS.size+' owner(s))':' (sign-in off)')));
+server.listen(PORT,()=>console.log('TWR SİM server on :'+PORT+(AUTH.ENABLED?' (Google sign-in on, '+AUTH.OWNERS.size+' owner(s))':AUTH.LOCKED?' (LOCKED: GOOGLE_CLIENT_ID missing, game closed)':' (sign-in off, local)')));

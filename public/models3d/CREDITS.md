@@ -28,3 +28,9 @@ iniş takımı ve boya olduğu gibi kullanıldı. Dönüştürme araçları: `ka
 
 ## Arazi
 `data/terrain.json`: AWS Terrain Tiles (terrarium, zoom 11; SRTM/GMTED tabanlı, kamu verisi), `tools/terrain.py` ile üretildi.
+
+## Surroundings (buildings, roads, pylons, jet bridge positions)
+- Overture Maps Foundation, release 2026-11-18.0 (https://overturemaps.org), read with `kaynak/tools/surround.py` into `data/surround.json`.
+  - Contains OpenStreetMap data © OpenStreetMap contributors, available under the Open Database License (ODbL): https://www.openstreetmap.org/copyright
+  - Building footprints from Microsoft ML Buildings (CDLA Permissive 2.0).
+  - Building heights are mostly estimated from class and footprint size; footprints, names and positions are from the data.

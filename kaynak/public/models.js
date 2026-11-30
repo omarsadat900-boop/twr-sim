@@ -200,7 +200,7 @@ const MODELS = (()=>{
       for(const c of g.children) if(own||c!==gr) c.visible=false;
       const m=T.clone(); applyLivery(m,type,airline,cs); m.position.set(0,own?0:fusY-R,z0); g.add(m); g.userData.glb=true;
       if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; }
-      g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); }
+      g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); g.userData.nsteer=m.getObjectByName('nsteer'); }
     return g;
   }
   // ---------- glTF models of the real types ----------
@@ -218,6 +218,11 @@ const MODELS = (()=>{
     // wheels (nodes 'wheel_N', geometry centred on the axle): kept under the gear so they retract with it, spun while rolling
     const wheels=[]; const wl=[]; root.traverse(o=>{ if(/^wheel_\d+$/.test(o.name)) wl.push(o); });
     for(const w of wl){ const b=new THREE.Box3().setFromObject(w); wheels.push({name:w.name,r:Math.max(0.2,(b.max.y-b.min.y)/2)}); if(gearN) gearN.attach(w); }
+    // nose-wheel steering: the forward wheels go under one pivot at their middle, turned about the vertical (tower: o.g.userData.nsteer)
+    { const nw=wl.filter(w=>{ const b=new THREE.Box3().setFromObject(w); return (b.min.z+b.max.z)/2-box.min.z<len*0.3; });
+      if(nw.length&&nw.length<wl.length){ const par=nw[0].parent, c=new THREE.Vector3(); for(const w of nw){ const b=new THREE.Box3().setFromObject(w); c.add(b.getCenter(new THREE.Vector3())); }
+        c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.updateMatrixWorld(true);
+        for(const w of nw) st.attach(w); } }
     const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
     root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
       if(old.map&&recolor&&old.map.image&&!old.map.__rc){ old.map.__rc=1;   // pixel recolour of the model's own paint (e.g. green -> Boeing blue)
@@ -239,7 +244,12 @@ const MODELS = (()=>{
         if(v.z>L*0.75&&Math.abs(v.x)<0.6&&v.y>fin) fin=v.y; }
       g.setAttribute('lvp',new THREE.BufferAttribute(a,3)); });
     const q=(A,f)=>{ const s=A.slice().sort((x,y)=>x-y); return s[Math.min(s.length-1,Math.floor(f*s.length))]; };
-    let bel=Y.length?q(Y,0.01):0, top=Y.length?q(Y,0.99):L*0.1, hw=X.length?q(X,0.99):(top-bel)/2;
+    let bel=Y.length?q(Y,0.01):0, top=Y.length?q(Y,0.999):L*0.1, hw=X.length?q(X,0.99):(top-bel)/2;
+    // refine on the skin itself (the many window/door vertices on the sides pulled the old percentiles down):
+    // crown and keel = median height of the vertices near the centreline, half-width = vertices near mid-height
+    if(Y.length>50){ const mid=(bel+top)/2, hh=(top-bel)/2, cr=[], kl=[], sw=[];
+      for(let i=0;i<Y.length;i++){ if(X[i]<hw*0.25){ (Y[i]>mid?cr:kl).push(Y[i]); } if(Math.abs(Y[i]-mid)<hh*0.25) sw.push(X[i]); }
+      if(cr.length>5) top=q(cr,0.5); if(kl.length>5) bel=q(kl,0.5); if(sw.length>5) hw=q(sw,0.6); }
     if(!(top>bel)){ bel=0; top=L*0.1; } if(!(fin>top)) fin=top+(top-bel)*1.5;
     return {L,bel,top,fin,hw}; }
   const LIVERY={};   // airline code -> painter(ctx, side helpers)
@@ -269,8 +279,10 @@ const MODELS = (()=>{
     const m=G.bv+(G.cv-G.bv)*0.42; G.band(m,m+(G.cv-G.bv)*0.08,0,1,'#c8102e'); G.band(m-(G.cv-G.bv)*0.06,m,0,1,navy);
     c.fillStyle='#c8102e'; c.beginPath(); c.moveTo(G.X(G.fu),G.Y(G.cv+0.05)); c.lineTo(G.X(1),G.Y(0.75)); c.lineTo(G.X(1),G.Y(0.62)); c.lineTo(G.X(G.fu),G.Y(G.cv)); c.fill();
     if(G.reg) G.text(G.reg,0.62,G.cv-(G.cv-G.bv)*0.25,(G.cv-G.bv)*0.3,navy,'bold'); };
+  // no airline (or one without a livery): plain white, so no other airline's paint from the model file shows
+  LIVERY.GEN=G=>{ const c=G.c; G.body('#f4f5f6'); finBox(c,G,'#f4f5f6'); G.band(G.bv,G.bv+(G.cv-G.bv)*0.22,0,1,'#d3d7db'); };
   const GA_TYPES={C172:1,BE40:1,GLF4:1,GLF5:1};
-  function liveryKey(type,airline,cs){ if(LIVERY[airline]) return airline; if(GA_TYPES[type]) return 'GA'; return null; }
+  function liveryKey(type,airline,cs){ if(LIVERY[airline]) return airline; if(GA_TYPES[type]) return 'GA'; return 'GEN'; }
   function liveryTex(type,key,reg){ const B=GLB[type].userData.liv, id='liv_'+type+'_'+key+(key==='GA'?'_'+reg:'');
     return canvasTex(id,2048,512,(c,W,H2)=>{ const H=H2/2, span=B.fin-B.bel, mpu=B.L/W, mpv=span/H;
       for(const side of [0,1]){ c.save(); c.translate(0,side*H); c.beginPath(); c.rect(0,0,W,H); c.clip();
@@ -289,12 +301,17 @@ const MODELS = (()=>{
       sh.vertexShader='attribute vec3 lvp;\nvarying vec3 vLvp;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vLvp=lvp;');
       sh.fragmentShader='uniform sampler2D livMap;\nuniform vec4 livB;\nuniform float livW;\nvarying vec3 vLvp;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
   { float u=vLvp.z/livB.x, v=(vLvp.y-livB.y)/(livB.w-livB.y), cv=(livB.z-livB.y)/(livB.w-livB.y), ax=abs(vLvp.x);
-    float fus=step(ax,livW*1.06)*step(v,cv+0.03)*step(-0.02,v), fin=step(ax,livW*0.75)*step(cv+0.03,v)*step(0.55,u);
+    float ee=pow(ax/livW,2.0)+pow((vLvp.y-(livB.y+livB.z)*0.5)/((livB.z-livB.y)*0.5),2.0);   // on the fuselage skin, not the wing root
+    vec3 fn=normalize(cross(dFdx(vLvp),dFdy(vLvp))); vec2 rd=normalize(vec2(vLvp.x,(vLvp.y-(livB.y+livB.z)*0.5)*livW/max(0.01,(livB.z-livB.y)*0.5)));
+    float skin=smoothstep(0.35,0.55,abs(dot(fn.xy,rd)));   // surface faces outward from the fuselage axis (wing roots and walkways don't)
+    float fus=step(ax,livW*1.06)*step(v,cv+0.03)*step(-0.02,v)*step(ee,1.3)*skin, fin=step(ax,livW*0.75)*step(cv+0.03,v)*step(0.55,u);
     vec4 L=texture2D(livMap,vec2(clamp(u,0.0,1.0),clamp(v,0.0,1.0)*0.5+(vLvp.x>0.0?0.0:0.5)));
     vec3 c=diffuseColor.rgb; float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b));
-    float paint=fin>0.5?1.0:smoothstep(0.30,0.45,mx)*(1.0-smoothstep(0.55,0.8,mx-mn+0.0));
-    diffuseColor.rgb=mix(c,L.rgb*(0.82+0.18*smoothstep(0.3,0.9,mx)),L.a*paint*max(fus,fin)); }`); };
-    n.customProgramCacheKey=()=>'liv'; livMats.set(k,n); return n; }
+    // the livery covers all of the model's own paint (its airline/house colours, titles and logos); only the dark
+    // details (cabin and cockpit windows, door seams) show through. Flat, so no old lettering shows as shading.
+    float paint=fin>0.5?1.0:smoothstep(0.14,0.24,mx);
+    diffuseColor.rgb=mix(c,L.rgb*(fin>0.5?1.0:0.96+0.04*smoothstep(0.2,0.6,mx)),L.a*paint*max(fus,fin)); }`); };
+    n.extensions={derivatives:true}; n.customProgramCacheKey=()=>'liv'; livMats.set(k,n); return n; }
   function applyLivery(m,type,airline,cs){ const key=liveryKey(type,airline,cs); if(!key||!GLB[type]||!GLB[type].userData.liv) return;
     const reg=/^TC-?[A-Z]{3}$/.test(cs||'')?(cs.replace(/^TC-?/,'TC-')):(cs||'');
     const tex=liveryTex(type,key,reg), B=GLB[type].userData.liv; if(!tex) return;

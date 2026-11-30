@@ -160,7 +160,7 @@ const T={
      gErr:'Giriş yapılamadı. Tekrar dene.',gLoadErr:'Google giriş penceresi yüklenemedi. Bağlantını kontrol et.',approval:'Sahip onayıyla',owner:'sahip',
      wTitle:'Onay bekleniyor',wWait:'İsteğin sahiplere gönderildi. Bir sahip onaylayınca otomatik olarak gireceksin.',wConn:'Sunucuya bağlanılıyor…',
      wNoOwner:'Şu anda çevrimiçi bir sahip yok. Bir sahip oyundayken tekrar dene.',wDenied:'İsteğin reddedildi.',wTimeout:'İsteğe zamanında cevap gelmedi.',
-     wGranted:'Onaylandı, giriliyor…',retry:'Tekrar dene',wTitleNo:'Giriş yapılamıyor'},
+     wGranted:'Onaylandı, giriliyor…',wLocked:'Google ile giriş henüz kurulmadı. Kurulum bitene kadar oyun kapalı.',retry:'Tekrar dene',wTitleNo:'Giriş yapılamıyor'},
  en:{settings:'Settings',account:'Account',signup:'Sign up',signin:'Sign in',signout:'Sign out',joinas:'Join as',nolimit:'No participant limit',
      language:'Language: English',language2:'Language',anim:'Background animation',close:'Close',fullname:'Full name',callsign:'Username',
      localnote:'Accounts are kept in this browser for now. They move to real accounts with the multiplayer server step.',cancel:'Cancel',ok:'OK',
@@ -171,7 +171,7 @@ const T={
      gErr:'Sign-in failed. Try again.',gLoadErr:'The Google sign-in window could not load. Check your connection.',approval:'Needs owner approval',owner:'owner',
      wTitle:'Waiting for approval',wWait:'Your request was sent to the owners. You join automatically once one of them approves.',wConn:'Connecting to the server…',
      wNoOwner:'No owner is online right now. Try again while an owner is in the game.',wDenied:'Your request was declined.',wTimeout:'Nobody answered your request in time.',
-     wGranted:'Approved, joining…',retry:'Try again',wTitleNo:'Can\'t join'}
+     wGranted:'Approved, joining…',wLocked:'Google sign-in is not set up yet. The game stays closed until it is.',retry:'Try again',wTitleNo:'Can\'t join'}
 };
 let lang=store.get('lang','tr');
 function tr(k){ return (T[lang]||T.tr)[k]||k; }
@@ -181,7 +181,7 @@ function applyLang(){ document.documentElement.lang=lang;
 // ---------- account (local) ----------
 let user=store.get('user',null);
 // Google sign-in (when the server has it turned on); otherwise the local account above is used as before.
-const AUTH={on:false,clientId:'',me:null};
+const AUTH={on:false,locked:false,clientId:'',me:null};
 function refreshAcct(){ const s=AUTH.on?!!AUTH.me:!!user;
   document.getElementById('whoName').textContent=AUTH.on?(AUTH.me?AUTH.me.name+(AUTH.me.owner?' ★':''):tr('account')):(s?user.name:tr('account'));
   document.getElementById('acctBtns').hidden=s; document.getElementById('acctOut').hidden=!s;
@@ -227,6 +227,7 @@ document.getElementById('btnLang').onclick=()=>{ lang=lang==='tr'?'en':'tr'; sto
 const PAGE={atc:'atc.html',pilot:'pilot.html'};
 let pendingJoin=null;
 function join(role){
+  if(AUTH.locked){ waitRole=null; document.getElementById('wRetry').hidden=true; waitMsg('wLocked','wTitleNo'); show('dlgWait'); return; }
   if(!AUTH.on){ location.href=PAGE[role]; return; }
   if(!AUTH.me){ pendingJoin=role; openGoogle(true); return; }
   if(AUTH.me.owner){ location.href=PAGE[role]; return; }
@@ -275,7 +276,7 @@ function onGate(m){
 document.getElementById('wCancel').onclick=()=>{ if(window.TWRGATE&&sent) TWRGATE.send({t:'cancel'}); endWait(); waitRole=null; hide('dlgWait'); };
 document.getElementById('wRetry').onclick=()=>askOwners(waitRole);
 document.getElementById('dlgWait').addEventListener('click',e=>{ if(e.target.id==='dlgWait'&&waitRole){ e.stopImmediatePropagation(); } },true);
-fetch('/auth/config').then(r=>r.ok?r.json():null).then(c=>{ if(!c||!c.enabled) return;
+fetch('/auth/config').then(r=>r.ok?r.json():null).then(c=>{ if(c&&c.locked) AUTH.locked=true; if(!c||!c.enabled) return;
   AUTH.on=true; AUTH.clientId=c.clientId; if(c.me) signedIn(c.me); refreshAcct();
   const need=new URLSearchParams(location.search).get('need'); if(need==='atc'||need==='pilot'){ history.replaceState(null,'','/'); join(need); } }).catch(()=>{});
 document.getElementById('fPilot').addEventListener('submit',e=>{ e.preventDefault(); hide('dlgPilot'); });

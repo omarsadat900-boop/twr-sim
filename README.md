@@ -28,7 +28,7 @@ Ortam değişkenleri: `PORT` (varsayılan 8080), `ADMIN_KEY` (verilirse yönetic
 | `OWNER_EMAILS` | Sahiplerin Gmail adresleri, virgülle ayrılmış. Depoya yazılmaz, sadece Render'da tutulur. |
 | `SESSION_SECRET` | Uzun rastgele bir metin. Verilmezse sunucu her yeniden başladığında (Render uykudan uyanınca) herkes tekrar giriş yapar. |
 
-`GOOGLE_CLIENT_ID` yoksa giriş kapalıdır ve eski davranış geçerlidir (ilk giren yönetici).
+`GOOGLE_CLIENT_ID` yoksa: Render'da (veya `REQUIRE_SIGNIN=1` ile) oyun **kapalı** kalır, kimse giremez. Sadece kendi bilgisayarında `npm start` ile çalıştırınca giriş olmadan açılır (ilk giren yönetici).
 
 ## Render
 New → Web Service → bu depo → Build: `npm install`, Start: `npm start`.

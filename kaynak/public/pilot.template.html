@@ -43,7 +43,7 @@
   /* strips */
   #cardStrips{min-height:160px;display:flex;flex-direction:column}
   #strips{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:120px;max-height:42vh}
-  .strip{flex:none;display:grid;grid-template-columns:5px 1fr 34px;background:#16263f;border:1px solid #24395c;border-radius:8px;cursor:pointer;font:12px ui-monospace,Menlo,monospace;min-height:54px;overflow:hidden}
+  .strip{flex:none;display:grid;grid-template-columns:5px 1fr 30px 34px;background:#16263f;border:1px solid #24395c;border-radius:8px;cursor:pointer;font:12px ui-monospace,Menlo,monospace;min-height:54px;overflow:hidden}
   .strip:hover{border-color:#36507a}
   .strip.sel{outline:2px solid var(--acc);outline-offset:-1px;background:#19304f}
   .strip.dep .bar{background:#22c55e} .strip.arr .bar{background:#facc15} .strip.ovf .bar{background:#60a5fa} .strip.veh .bar{background:#cbd5e1}
@@ -53,6 +53,9 @@
   .strip .m{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .strip .st{display:grid;place-items:center;background:#b91c1c}
   .strip .st svg{width:18px;height:18px}
+  .strip .frz{display:grid;place-items:center;background:#0f1b2e;border:0;border-left:1px solid #24395c;color:#cfe3f5;font-size:14px;cursor:pointer;padding:0}
+  .strip .frz:hover{background:#24395c;color:#fff}
+  .strip.frozen{opacity:.75;background:repeating-linear-gradient(135deg,#16263f 0 8px,#1b2c47 8px 16px)} .strip.frozen .frz{background:#b45309;color:#fff}
   .strip .st.air{background:#1d4ed8} .strip .st.gnd{background:#15803d} .strip .st.veh{background:#475569}
   /* commands (under strips) */
   .fms{background:#0c2a3c;border:1px solid #2f6f8c;border-radius:10px;padding:8px;font:12px ui-monospace,Menlo,monospace}
@@ -164,7 +167,7 @@
       <button class="ib" id="mMeas" title="Mesafe ölçümü (NM)">📏 Mesafe</button>
       <button class="ib" id="mPat" title="Trafik paterni çizgileri">Patern çizgileri</button>
       <button class="ib" id="mDN" title="Gündüz / gece (meydan ışıkları)">☀ Day</button>
-      <div class="ib" id="mX" title="Senaryo hızı" style="padding:0 4px;gap:2px">Hız <button data-x="1" class="xb on">×1</button><button data-x="2" class="xb">×2</button><button data-x="3" class="xb">×3</button><button data-x="4" class="xb">×4</button></div>
+      <div class="ib" id="mX" title="Senaryo hızı" style="padding:0 4px;gap:2px">Hız <button id="bPause" class="xb" title="Senaryoyu durdur / devam (P)">⏸</button><button data-x="0.5" class="xb">×½</button><button data-x="1" class="xb on">×1</button><button data-x="2" class="xb">×2</button><button data-x="3" class="xb">×3</button><button data-x="4" class="xb">×4</button></div>
       <div class="drop" id="dPat" hidden>
         <label>Pist <select id="plRwy"></select> <select id="plHand"><option value="L">Sol</option><option value="R">Sağ</option><option value="B">İkisi</option></select></label>
         <label><input type="checkbox" data-leg="dep" checked> Departure</label><label><input type="checkbox" data-leg="up" checked> Upwind</label>
@@ -455,14 +458,14 @@ function addVehicle(o){
 //  ground movement along a path
 // ======================================================================
 // round the corners of a polyline with arcs of radius r (so the nose follows the line, no sideways sliding)
-function smoothPath(pts,r){
+function smoothPath(pts,r,stepDeg){
   if(pts.length<3) return pts; const out=[pts[0]];
   for(let i=1;i<pts.length-1;i++){ const A=pts[i-1],B=pts[i],C=pts[i+1], l1=dist(A,B), l2=dist(B,C); if(l1<0.5||l2<0.5) continue;
     const h1=brg(A,B), h2=brg(B,C), d=norm180(h2-h1), ad=Math.abs(d)*D2R;
     if(Math.abs(d)<4||Math.abs(d)>150){ out.push(B); continue; }
     let t=r*Math.tan(ad/2); t=Math.min(t,l1*0.48,l2*0.48); const rr=t/Math.tan(ad/2);
     const u1=[(B[0]-A[0])/l1,(B[1]-A[1])/l1], u2=[(C[0]-B[0])/l2,(C[1]-B[1])/l2], P1=[B[0]-u1[0]*t,B[1]-u1[1]*t];
-    const n=Math.max(3,Math.ceil(ad/(8*D2R))); let h=h1; const step=d/n, segL=2*rr*Math.sin(Math.abs(step)*D2R/2);
+    const n=Math.max(3,Math.ceil(ad/((stepDeg||8)*D2R))); let h=h1; const step=d/n, segL=2*rr*Math.sin(Math.abs(step)*D2R/2);
     out.push(P1); let q=P1.slice();
     for(let k=0;k<n;k++){ const hm=h+step/2, v=hv(hm); q=[q[0]+v[0]*segL,q[1]+v[1]*segL]; out.push(q.slice()); h+=step; } }
   out.push(pts[pts.length-1]); return out; }
@@ -509,10 +512,15 @@ function startPath(a,pts,o){
     if(pts.length>1&&dist(pts[0],pts[1])<0.3) pts.splice(1,1); if(pts.length<2) return;
     // round every corner of the taxi line (fillet ~ the painted turn-in curves): the nose wheel steers through an arc
     // instead of pivoting 90° on a point, and the airframe follows it smoothly
-    if(!o.back&&!o.raw) pts=smoothTaxi(pts,a); }
+    if(!o.back&&!o.raw) pts=smoothTaxi(pts,a);
+    // pushback: the main gear can only roll along the fuselage axis, so its track is a smooth arc (radius ~1.6
+    // wheelbases, the tug steering the nose) and the heading always follows that track: no sideways sliding
+    else if(o.back&&!o.raw){ const q=[pts[0]]; for(let i=1;i<pts.length;i++){ if(dist(q.at(-1),pts[i])>=4||i===pts.length-1) q.push(pts[i]); }
+      if(q.length>2&&dist(q.at(-1),q.at(-2))<4) q.splice(q.length-2,1);   // drop the tiny jogs where two lane nodes sit a few metres apart
+      pts=smoothPath(q,clamp(wbase(a)*1.6,12,40),2); } }
   const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i]));
   if(o.mode==='taxi'&&a.kind==='ac') a.taxiLt=true;
-  a.path={pts,cum,s:0,spd:o.spd,back:!!o.back,onEnd:o.onEnd,arg:o.arg}; a.prevTaxiStatus=o.status; a.hs=null;
+  a.path={pts,cum,s:0,spd:o.spd,back:!!o.back,onEnd:o.onEnd,arg:o.arg,o}; a.prevTaxiStatus=o.status; a.hs=null;
   if(!o.noGates) a.path.gates=rwyGates(a.path);   // aircraft and vehicles hold short of every runway they enter until cleared (Cross Runway)
   a.mode=o.mode; a.status=o.status||a.status;
 }
@@ -547,14 +555,26 @@ function stepPath(a,dt){
 // The other gear trails like a trailer, so the nose wheel never leaves the line.
 function wheelStep(a,P,dt,s0){
   const W=a.wl||(a.wl={N:nosePt(a),M:mainPt(a)}), wb=wbase(a), no=noseOff(a);
-  if(P.back){ const [M]=pathPos(P,P.s); let d=[W.N[0]-M[0],W.N[1]-M[1]], L=Math.hypot(d[0],d[1]);
-    if(L<1e-6){ d=hv(a.hdg); L=1; } const N=[M[0]+d[0]/L*wb,M[1]+d[1]/L*wb]; W.M=M; W.N=N; }
+  if(P.back){ const e=P.cum.at(-1), [M]=pathPos(P,P.s), A=pathPos(P,Math.max(0,P.s-2))[0], B=pathPos(P,Math.min(e,P.s+2))[0];
+    // nose points against the direction the main gear is rolling (tangent of its track)
+    const h=dist(A,B)>0.3?norm360(brg(A,B)+180):a.hdg, f=hv(h); W.M=M; W.N=[M[0]+f[0]*wb,M[1]+f[1]*wb]; }
   else {
     // a reversal (e.g. leaving a stand the other way): turn on the spot round the nose wheel first
     const ahead=pathPos(P,Math.min(P.cum.at(-1),s0+3))[1], dh=norm180(ahead-a.hdg);
-    if(Math.abs(dh)>100&&P.cum.at(-1)-s0>3){ P.s=s0; const rate=clamp(40-len(a)*0.45,8,30);
-      a.hdg=norm360(a.hdg+Math.sign(dh)*Math.min(Math.abs(dh),rate*dt)); const f=hv(a.hdg); W.M=[W.N[0]-f[0]*wb,W.N[1]-f[1]*wb];
-      a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; a.ias=Math.min(a.ias,3); return true; }
+    // the airframe turns round a point on the main-gear axle (nose wheel at full steering, inner main gear almost
+    // still), never round the nose wheel: the main wheels only roll forward, they don't slide sideways
+    if(!(P.o&&P.o.noPivot)&&(P.pivot||Math.abs(dh)>100)&&P.cum.at(-1)-s0>3){ P.s=s0; P.pivot=true;
+      // aim: a fixed point on the line one wheelbase + 15 m ahead, chosen once when the turn starts (a moving aim made it wiggle); the airframe turns until it heads that way
+      if(!P.pivT){ const e=P.cum.at(-1); let k=P.pts.length-1; for(let i=0;i<P.pts.length;i++) if(P.cum[i]>=Math.min(e,s0+wb+15)){ k=i; break; } P.pivK=k; P.pivT=P.pts[k]; P.pivH=brg(W.N,P.pivT); }
+      const jt=P.pivK; const dh2=norm180(P.pivH-a.hdg), rate=clamp(40-len(a)*0.45,8,30), sg=P.pivSg||(P.pivSg=Math.sign(dh2)||1), tl0=((dh2*sg)%360+360)%360, turnLeft=tl0>340?0:tl0, da=sg*Math.min(turnLeft,rate*dt);
+      const r=hv(a.hdg+90*sg), C=[W.M[0]+r[0]*wb*0.3,W.M[1]+r[1]*wb*0.3], c=Math.cos(-da*D2R), sn=Math.sin(-da*D2R);
+      const rot=q=>{ const x=q[0]-C[0], y=q[1]-C[1]; return [C[0]+x*c-y*sn, C[1]+x*sn+y*c]; };
+      W.M=rot(W.M); W.N=rot(W.N); a.hdg=norm360(a.hdg+da); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; a.ias=Math.min(a.ias,3);
+      // turned round: taxi on ONCE from where the nose wheel now is, joining the line smoothly; the new path never
+      // pivots again (re-triggering used to eat the route and draw loops)
+      if(turnLeft-Math.abs(da)<=30){ const rest=[W.N.slice()], fh=hv(a.hdg); let i0=jt; for(let i=0;i<jt;i++){ if(P.cum[i]<s0) continue; const v=[P.pts[i][0]-W.N[0],P.pts[i][1]-W.N[1]]; if(v[0]*fh[0]+v[1]*fh[1]>5){ i0=i; break; } } for(let i=i0;i<P.pts.length;i++) rest.push(P.pts[i]);
+        const keep={wl:a.wl}; startPath(a,rest,{...P.o,noPivot:true}); if(!a.path) a.path=P; a.wl=keep.wl; }
+      return true; }
     const [N]=pathPos(P,P.s); let d=[N[0]-W.M[0],N[1]-W.M[1]], L=Math.hypot(d[0],d[1]);
     if(L<1e-6){ d=hv(a.hdg); L=1; } W.N=N; W.M=[N[0]-d[0]/L*wb,N[1]-d[1]/L*wb]; }
   a.hdg=brg(W.M,W.N); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; return false; }
@@ -650,7 +670,7 @@ function approach(a,dt){
 // size by weight class: width W, base point B before the threshold, crosswind C past the far end, height h ft AGL
 function patDims(w){ return w==='L'?{W:1.0*NM,B:1.2*NM,C:0.8*NM,h:1000}:w==='M'?{W:1.5*NM,B:2.0*NM,C:1.0*NM,h:1500}:{W:2.0*NM,B:2.5*NM,C:1.2*NM,h:1500}; }
 const patSide=(E,hand)=>{ const u=RW[E].u; return hand==='L'?[-u[1],u[0]]:[u[1],-u[0]]; };
-const patSpd=a=>a.perf.w==='L'?a.perf.vapp+20:Math.min(210,a.perf.vapp+45);
+const patSpd=a=>a.perf.w==='L'?a.perf.vapp+20:Math.min(170,a.perf.vapp+30);   // visual circuit speed (jets ~160-170 kt)
 function patP(E,hand,al,off){ const R=RW[E], sd=patSide(E,hand); return [R.thr[0]+R.u[0]*al+sd[0]*off,R.thr[1]+R.u[1]*al+sd[1]*off]; }
 function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,al,o);
   return { dep:[P(0,0),P(R.len+D.C,0)], up:[P(0,-0.25*NM),P(R.len,-0.25*NM)], cw:[P(R.len+D.C,0),P(R.len+D.C,D.W)],
@@ -686,7 +706,11 @@ function circuit(a,dt){
     if(off>=D.W-1.1*turnLead(a)) leg('join'); return; }
   if(C.leg==='entry'){   // 45° entry: go to a point outside the downwind, abeam mid-runway, then cut in at 45°
     const d=Math.max(0.8*NM,1.6*TL), EP=patP(C.end,C.hand,(C.short?0.2:0.5)*R.len+d,D.W+d);
-    if(steerTo(a,EP)<TL+250) leg('join'); return; }
+    // first get established on the 45° entry track (so it reaches the downwind already pointing the right way and doesn't overshoot it)
+    const dv=hv(dwH), ib=[(dv[0]-sd[0])/Math.SQRT2,(dv[1]-sd[1])/Math.SQRT2], ibH=brg([0,0],ib), EP0=[EP[0]-ib[0]*1.6*TL,EP[1]-ib[1]*1.6*TL];
+    if(!C.e45){ if(steerTo(a,EP0)<TL||Math.abs(norm180(brg(a.pos,EP)-ibH))<25) C.e45=true; return; }
+    interceptLine(a,EP,ibH,30); const w=[a.pos[0]-EP[0],a.pos[1]-EP[1]];
+    if(w[0]*ib[0]+w[1]*ib[1]>-(TL*0.8)) leg('join'); return; }
   if(C.leg==='join'){ interceptLine(a,patP(C.end,C.hand,0,D.W),dwH,45);
     if(Math.abs(off-D.W)<150&&Math.abs(norm180(a.hdg-dwH))<20) leg('downwind');
     else if(C.baseReq&&al<=-D.B+TL&&Math.abs(norm180(a.hdg-dwH))<60) leg('baseturn'); return; }
@@ -1116,9 +1140,11 @@ function checkCollisions(){
     for(const c of [a,b]){ if(c.mode==='crash') continue; c.mode='crash'; c.path=null; c.ias=0; c.vs=c.air?-3000:0; c.crash=Date.now(); c.status='ÇARPIŞMA'; }
     toast(`ÇARPIŞMA: ${a.cs} – ${b.cs}`); renderStrips(); renderFMS(); } }
 function stepCrash(a,dt){ if(a.air){ a.alt=Math.max(ELEV,a.alt-50*dt); if(a.alt<=ELEV+1){ a.air=false; a.alt=ELEV; } } }
-function simStep(dt){
-  for(const a of TR){
-    if(a.mode==='hold-taxi') continue;
+// dtG: time step for taxiing traffic (shown at ×SIMK so it looks right next to the 2×-drawn aircraft);
+// dtA: real-time step for aircraft in the air and on the runway (Omar: airborne traffic was far too fast at ×2)
+function simStep(dtG,dtA){ if(dtA==null) dtA=dtG;
+  for(const a of TR){ const dt=(a.air||a.mode==='tkof'||a.mode==='rto'||a.mode==='rollout')?dtA:dtG;
+    if(a.frozen||a.mode==='hold-taxi') continue;
     if(a.mode==='crash'){ stepCrash(a,dt); continue; }
     if(!a.air&&a.mode!=='tkof'&&a.pitch){ a.tdHold=(a.tdHold||0)-dt; if(a.tdHold<=0) a.pitch=Math.max(0,a.pitch-1.6*dt); }   // main gear first, nose wheel comes down ~1.5 s later
     if(a.tug) stepTug(a,dt);
@@ -1128,15 +1154,16 @@ function simStep(dt){
     else if(a.mode==='rollout') stepRollout(a,dt);
     else if(a.air) stepAir(a,dt);
   }
-  for(const a of TR) if(a.kind==='ac'){ if(!a.perf.gear) a.gearDown=true; const t=a.gearDown?1:0; a.gearK=a.gearK==null?t:a.gearK+clamp(t-a.gearK,-dt/6,dt/6); }
+  for(const a of TR) if(a.kind==='ac'){ if(!a.perf.gear) a.gearDown=true; const t=a.gearDown?1:0; a.gearK=a.gearK==null?t:a.gearK+clamp(t-a.gearK,-dtA/6,dtA/6); }
   luBehindTick(); checkCollisions();
 }
 const SIMK=2; // ×1 = 2 iç adım: uçaklar 2× ölçekte çizildiği için gerçek hız böyle doğru görünüyor (Ömer)
-let SIMX=1, lastIcon=0;   // scenario speed ×1..×4 (traffic only; the clock and weather stay real time)
-function setSimX(x){ SIMX=x; document.querySelectorAll('#mX [data-x]').forEach(b=>b.classList.toggle('on',+b.dataset.x===x)); }
+let SIMX=1, PAUSED=false, lastIcon=0;   // scenario speed ×1..×4 (traffic only; the clock and weather stay real time)
+function setPause(v){ PAUSED=v; const b=$('bPause'); if(b){ b.classList.toggle('on',v); b.textContent=v?'▶':'⏸'; b.style.background=v?'#b23a2a':''; } toast(v?'Senaryo DURDURULDU':'Senaryo devam ediyor'); }
+function setSimX(x){ SIMX=x; if(PAUSED) setPause(false); document.querySelectorAll('#mX [data-x]').forEach(b=>b.classList.toggle('on',+b.dataset.x===x)); }
 // the sim steps once per drawn frame (smooth on Windows, where 33 ms timers fire unevenly at ~31/47 ms);
 // a slow timer keeps it running while the tab is hidden and frames stop
-function simTick(){ const now=performance.now(); let dt=(now-simLast)/1000; if(dt<0.004) return; simLast=now; dt=Math.min(dt,1); for(let i=0;i<SIMX*SIMK;i++) simStep(dt); broadcast(); if(now-lastIcon>=100){ lastIcon=now; iconState(); } }
+function simTick(){ const now=performance.now(); let dt=(now-simLast)/1000; if(dt<0.004) return; simLast=now; dt=Math.min(dt,1); if(!PAUSED){ const n=Math.max(1,Math.ceil(SIMX*SIMK)); for(let i=0;i<n;i++) simStep(dt*SIMX*SIMK/n,dt*SIMX/n); } broadcast(); if(now-lastIcon>=100){ lastIcon=now; iconState(); } }
 (function simRAF(){ simTick(); requestAnimationFrame(simRAF); })();
 // hidden / background tab (e.g. pilot and ATC open as two tabs in one window): the browser stops frames and slows
 // page timers to once a second, so traffic moved in 1 s jumps. A worker timer is not slowed, so it keeps the sim at ~30 Hz.
@@ -1327,13 +1354,15 @@ function renderStrips(){
   if(!TR.length){ el.innerHTML='<div class="empty">Henüz trafik yok. Sol üstteki menüden <b>Add aircraft</b> veya <b>Add vehicle</b> seç.</div>'; return; }
   const ac=TR.filter(a=>a.kind==='ac'), vh=TR.filter(a=>a.kind==='veh');
   const one=a=>{ const c=stripClass(a), stc=a.kind==='veh'?'veh':a.air?'air':a.mode==='parked'?'':'gnd';
-    return `<div class="strip ${c} ${a===SEL?'sel':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
+    return `<div class="strip ${c} ${a===SEL?'sel':''} ${a.frozen?'frozen':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
       <span class="cs">${a.cs}</span><span class="r">${a.kind==='veh'?a.type:a.type+' '+a.rules}</span>
       <span class="m">${a.kind==='veh'?'':`${a.adep||'----'}→${a.ades||'----'} ${a.rwy}`}</span><span class="r">${a.kind==='veh'?'':a.ssr}</span>
-      <span class="m" style="grid-column:1/-1">${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}</span></div>
-      <div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
+      <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}</span></div>
+      <button class="frz" data-frz="${a.id}" title="${a.frozen?'Devam ettir':'Bu uçağı durdur'}">${a.frozen?'<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>':'<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/></svg>'}</button><div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
   el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'');
   el.querySelectorAll('.strip').forEach(s=>s.onclick=()=>select(TR.find(a=>a.id===s.dataset.id)));
+  // per-aircraft pause / run: freezes only this aircraft (in the air it holds its position, heading and level), the rest of the scenario keeps running
+  el.querySelectorAll('.frz').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const a=TR.find(x=>x.id===b.dataset.frz); if(!a) return; a.frozen=!a.frozen; renderStrips(); if(a===SEL) renderFMS(); });
 }
 function select(a){ SEL=a||null; renderStrips(); renderFMS(); }
 function renderFMS(){
@@ -1590,7 +1619,9 @@ function gaCmd(k){ const a=SEL; if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki b
 // pattern lines on the map (APP-04)
 const PATV={on:false,end:null,hand:'L',legs:{dep:1,up:1,cw:1,dw:1,base:1,fin:1}};
 $('plRwy').innerHTML=ENDS.map(e=>`<option>${e}</option>`).join(''); $('plRwy').value=activeRwy;
-document.querySelectorAll('#mX [data-x]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); setSimX(+b.dataset.x); toast('Senaryo hızı ×'+b.dataset.x); });
+document.querySelectorAll('#mX [data-x]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); setSimX(+b.dataset.x); toast('Senaryo hızı ×'+(b.dataset.x==='0.5'?'½':b.dataset.x)); });
+$('bPause').onclick=e=>{ e.stopPropagation(); setPause(!PAUSED); };
+document.addEventListener('keydown',e=>{ if((e.key==='p'||e.key==='P')&&!/INPUT|SELECT|TEXTAREA/.test((e.target&&e.target.tagName)||'')) setPause(!PAUSED); });
 $('mDN').onclick=e=>{ e.stopPropagation(); setNight(!WX.inp.night); };
 setTimeout(()=>{ if(WX.inp.night){ $('mDN').textContent='☾ Night'; $('mDN').classList.add('on'); } },0);
 $('mPat').onclick=e=>{ e.stopPropagation(); $('dPat').hidden=!$('dPat').hidden; };

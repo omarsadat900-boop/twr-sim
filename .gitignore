@@ -1,1 +1,6 @@
 node_modules
+work/CLAUDE.md
+work/tools/
+work/data/geo_tr.json
+work/data/*.bak
+work/data/*.v2

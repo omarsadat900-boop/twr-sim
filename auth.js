@@ -5,6 +5,9 @@ const crypto=require('crypto');
 
 const CLIENT_ID=process.env.GOOGLE_CLIENT_ID||'';
 const ENABLED=!!CLIENT_ID;
+// On Render (or with REQUIRE_SIGNIN=1) the game never runs without sign-in: if GOOGLE_CLIENT_ID is missing it stays closed.
+// Only a local run (npm start on your own computer) may run without sign-in.
+const LOCKED=!ENABLED&&(!!process.env.RENDER||process.env.REQUIRE_SIGNIN==='1');
 const OWNERS=new Set((process.env.OWNER_EMAILS||'').split(/[,;\s]+/).map(s=>s.trim().toLowerCase()).filter(Boolean));
 // Without SESSION_SECRET a new key is made at every start, so people sign in again after the server restarts or wakes.
 const SECRET=process.env.SESSION_SECRET||crypto.randomBytes(32).toString('hex');
@@ -130,6 +133,6 @@ function gateConnection(ws,s){
 // End a guest's access (owner kicked them): drop the grant and send their pages back to the start page.
 function revoke(email){ grants.delete(email); gates.forEach(g=>{ if(g.s.email===email&&!g.s.owner) gsend(g,{t:'ended'}); }); }
 
-module.exports={ENABLED,CLIENT_ID,OWNERS,isOwner,session,makeCookie,clearCookie,isSecure,verifyGoogle,
+module.exports={ENABLED,LOCKED,CLIENT_ID,OWNERS,isOwner,session,makeCookie,clearCookie,isSecure,verifyGoogle,
   grantOk,grantUse,grantDrop,gateConnection,revoke,permOf,setPerm,toOwners,
   setOwnerInGame:f=>ownerInGame=f, setOwnerHandler:f=>onOwnerMsg=f, setPeople:f=>people=f};
