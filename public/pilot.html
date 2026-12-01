@@ -201,9 +201,9 @@
       <div class="ib" id="mX" title="Senaryo hızı" style="padding:0 4px;gap:2px">Hız <button id="bPause" class="xb" title="Senaryoyu durdur / devam (P)">⏸</button><button data-x="0.5" class="xb">×½</button><button data-x="1" class="xb on">×1</button><button data-x="2" class="xb">×2</button><button data-x="3" class="xb">×3</button><button data-x="4" class="xb">×4</button></div>
       <button class="ib" id="mNP" title="Uçak kontrol paneli: yeni (tek panel) / eski (sol sütun) görünüm">▦ Yeni panel</button>
       <div class="drop" id="dPat" hidden>
-        <label>Pist <select id="plRwy"></select> <select id="plHand"><option value="L">Sol</option><option value="R">Sağ</option><option value="B">İkisi</option></select></label>
-        <label><input type="checkbox" data-leg="dep" checked> Departure</label><label><input type="checkbox" data-leg="up" checked> Upwind</label>
-        <label><input type="checkbox" data-leg="cw" checked> Crosswind</label><label><input type="checkbox" data-leg="dw" checked> Downwind</label>
+        <label>Pist <select id="plRwy"></select></label>
+        <label>Taraf <select id="plHand"><option value="L">Sol (left hand)</option><option value="R">Sağ (right hand)</option><option value="B">İkisi (sol + sağ)</option></select></label>
+        <label><input type="checkbox" data-leg="dep" checked> Departure</label><label><input type="checkbox" data-leg="dw" checked> Downwind</label>
         <label><input type="checkbox" data-leg="base" checked> Base</label><label><input type="checkbox" data-leg="fin" checked> Final</label>
         <label><input type="checkbox" id="plOn"> <b>Çizgileri göster</b></label>
       </div>
@@ -911,8 +911,9 @@ const patSide=(E,hand)=>{ const u=RW[E].u; return hand==='L'?[-u[1],u[0]]:[u[1],
 const patSpd=a=>a.perf.w==='L'?a.perf.vapp+20:Math.min(170,a.perf.vapp+30);   // visual circuit speed (jets ~160-170 kt)
 function patP(E,hand,al,off){ const R=RW[E], sd=patSide(E,hand); return [R.thr[0]+R.u[0]*al+sd[0]*off,R.thr[1]+R.u[1]*al+sd[1]*off]; }
 function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,al,o);
-  return { dep:[P(0,0),P(R.len+D.C,0)], up:[P(0,-0.25*NM),P(R.len,-0.25*NM)], cw:[P(R.len+D.C,0),P(R.len+D.C,D.W)],
-    dw:[P(R.len+D.C,D.W),P(-5*NM,D.W)], base:[P(-5*NM,D.W),P(-5*NM,0)], fin:[P(-5*NM,0),P(0,0)] }; }
+  // the circuit the aircraft actually flies (crosswind point → downwind → base point), so it stays inside the 5 NM CTR
+  return { dep:[P(0,0),P(R.len+D.C,0)], cw:[P(R.len+D.C,0),P(R.len+D.C,D.W)],
+    dw:[P(R.len+D.C,D.W),P(-D.B,D.W)], base:[P(-D.B,D.W),P(-D.B,0)], fin:[P(-D.B,0),P(0,0)] }; }
 function flyLine(a,P0,h){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1]; a.tgt.hdg=norm360(h-clamp(e*0.04,-35,35)); return e; }
 // orbit: ~35° bank, tight circle. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
 const isShort=a=>(a.nav==='circuit'&&a.cir&&a.cir.short)||(a.nav==='app'&&a.app&&a.app.short);
@@ -937,7 +938,7 @@ function joinPattern(a,E,hand,opt){
   if(Math.abs(off-D.W)<1.2*TL&&al>-D.B+1.5*TL&&al<R.len+D.C+1.5*NM) C.leg='join'; else C.e=entryPlan(a,C,D);
   // short approach (after a go-around): no 90° join, it flies a tight circuit from where it is
   if(C.short){ C.e=null; C.leg=off<D.W-1.1*TL&&rh?'xwind':'join';
-    // still over / beyond the runway on runway heading: a short upwind to midfield, then a sharp crosswind turn
+    // on the go-around track (before, over or past the runway): sharp crosswind turn right where it is, once it has 300 ft
     if(Math.abs(v[0]*R.u[1]-v[1]*R.u[0])<0.8*NM&&al>-8*NM&&rh) C.leg='upwind'; }
   a.tgt.spd=patSpd(a); a.status=C.short?`Short approach ${E}`:`${E} ${hand==='L'?'Downwind':'Right-Hand Downwind'} (katılıyor)`; renderStrips(); renderFMS(); }
 function circuit(a,dt){
@@ -947,7 +948,7 @@ function circuit(a,dt){
   const pre=C.short?'Short approach · ':'';
   const leg=n=>{ C.leg=n; a.status=pre+({upwind:'Upwind',xwind:'Crosswind',join:'Downwind\'e katılıyor',downwind:'Downwind',baseturn:'Base dönüşü',base:'Base leg',finalturn:'Final dönüşü'})[n]+' '+C.end+(n==='downwind'&&C.baseReq&&!C.short?' · turn base':''); renderStrips(); renderFMS(); };
   a.tgt.alt=cAlt; a.tgt.spd=C.short?Math.min(patSpd(a),a.perf.vapp+20):patSpd(a);
-  if(C.leg==='upwind'){ interceptLine(a,R.thr,R.qfu,20); if(al>=Math.min(0.45*R.len,0.9*NM)&&a.alt>R.elev+200) leg('xwind'); return; }
+  if(C.leg==='upwind'){ interceptLine(a,R.thr,R.qfu,20); if(a.alt>R.elev+300) leg('xwind'); return; }
   if(C.leg==='xwind'){ const xH=norm360(R.qfu+(C.hand==='L'?-90:90)); a.tgt.hdg=xH; if(Math.abs(norm180(a.hdg-xH))>10) a.forceTurn=dir;
     if(off>=D.W-1.1*turnLead(a)) leg('join'); return; }
   if(C.leg==='entry'){   // 90° join: out to a point square to the downwind, straight in at 90°, then a 90° turn onto the downwind
@@ -1481,10 +1482,13 @@ function draw(){
     ctx.strokeStyle='rgba(255,255,255,.25)'; ctx.setLineDash([4,8]); ctx.lineWidth=1;
     for(const E of ENDS){ const R=RW[E]; line([R.thr,[R.thr[0]-R.u[0]*12*NM,R.thr[1]-R.u[1]*12*NM]]); ctx.stroke(); } ctx.setLineDash([]);
     // traffic pattern lines (APP-04)
-    if(PATV.on){ const w=SEL&&SEL.kind==='ac'?SEL.perf.w:'M', col={dep:'#7fd1ff',up:'#b0b8c4',cw:'#ffd24a',dw:'#4ade80',base:'#f59e0b',fin:'#f472b6'}, nm={dep:'Departure',up:'Upwind',cw:'Crosswind',dw:'Downwind',base:'Base',fin:'Final'};
-      for(const h of (PATV.hand==='B'?['L','R']:[PATV.hand])){ const L=patLegs(PATV.end,h,SEL&&SEL.kind==='ac'?SEL.perf:w);
-        for(const k in L){ if(!PATV.legs[k]) continue; ctx.strokeStyle=col[k]; ctx.lineWidth=2; ctx.setLineDash(k==='up'?[6,6]:[]); line(L[k]); ctx.stroke(); ctx.setLineDash([]);
-          const m=S([(L[k][0][0]+L[k][1][0])/2,(L[k][0][1]+L[k][1][1])/2]); ctx.font='11px system-ui'; ctx.fillStyle=col[k]; ctx.fillText(nm[k],m[0]+4,m[1]-4); } } }
+    if(PATV.on&&PATV.end){ const pf=SEL&&SEL.kind==='ac'?SEL.perf:'M', col={dep:'#7fd1ff',cw:'#ffd24a',dw:'#4ade80',base:'#f59e0b',fin:'#f472b6'};
+      const ends=PATV.end.length===2?ENDS.filter(e=>e.startsWith(PATV.end)):[PATV.end];   // '03' / '21' = both parallel runways
+      for(const [ei,E] of ends.entries()) for(const h of (PATV.hand==='B'?['L','R']:[PATV.hand])){ const L=patLegs(E,h,pf), side=h==='L'?'Left':'Right', f=ends.length>1?(ei?0.72:0.28):0.5;   // two runways: labels apart
+        const nm={dep:'Departure '+E,dw:E+' '+side+' hand downwind',base:E+' '+side+' base',fin:'Final '+E};   // no crosswind / upwind labels
+        for(const k in L){ const on=k==='cw'?PATV.legs.dw:PATV.legs[k]; if(!on) continue; ctx.strokeStyle=col[k]; ctx.lineWidth=2; line(L[k]); ctx.stroke();
+          if(!nm[k]||(k==='fin'&&h==='R'&&PATV.hand==='B')) continue;
+          const m=S([L[k][0][0]+(L[k][1][0]-L[k][0][0])*f,L[k][0][1]+(L[k][1][1]-L[k][0][1])*f]); ctx.font='bold 12px system-ui'; ctx.fillStyle=col[k]; ctx.fillText(nm[k],m[0]+4,m[1]-4); } } }
     // taxi centrelines
     const EDON=!!(window.EDH&&EDH.on);
     if(s>0.08&&!EDON){ EDGES.forEach(e=>{ if(e.kind==='runway') return; line(e.pts);
@@ -1862,14 +1866,14 @@ function gaCmd(k){ const a=SEL; if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki b
   if(k==='DL'||k==='DR'){ joinPattern(a,$('gaRwy').value,k==='DL'?'L':'R'); a.ga=false; }
   renderStrips(); renderFMS(); }
 // pattern lines on the map (APP-04)
-const PATV={on:false,end:null,hand:'L',legs:{dep:1,up:1,cw:1,dw:1,base:1,fin:1}};
-$('plRwy').innerHTML=ENDS.map(e=>`<option>${e}</option>`).join(''); $('plRwy').value=activeRwy;
+const PATV={on:false,end:null,hand:'L',legs:{dep:1,dw:1,base:1,fin:1}};
+$('plRwy').innerHTML=ENDS.map(e=>`<option>${e}</option>`).join('')+'<option value="03">03L + 03R (iki pist)</option><option value="21">21L + 21R (iki pist)</option>'; $('plRwy').value=activeRwy;
 document.querySelectorAll('#mX [data-x]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); setSimX(+b.dataset.x); toast('Senaryo hızı ×'+(b.dataset.x==='0.5'?'½':b.dataset.x)); });
 $('bPause').onclick=e=>{ e.stopPropagation(); setPause(!PAUSED); };
 document.addEventListener('keydown',e=>{ if((e.key==='p'||e.key==='P')&&!/INPUT|SELECT|TEXTAREA/.test((e.target&&e.target.tagName)||'')) setPause(!PAUSED); });
 $('mDN').onclick=e=>{ e.stopPropagation(); setNight(!WX.inp.night); };
 setTimeout(()=>{ if(WX.inp.night){ $('mDN').textContent='☾ Night'; $('mDN').classList.add('on'); } },0);
-$('mPat').onclick=e=>{ e.stopPropagation(); $('dPat').hidden=!$('dPat').hidden; };
+$('mPat').onclick=e=>{ e.stopPropagation(); const on=!PATV.on; $('plOn').checked=on; $('dPat').hidden=!on; plSync(); };   // the button shows / hides the lines
 $('dPat').onclick=e=>e.stopPropagation();
 const plSync=()=>{ PATV.on=$('plOn').checked; PATV.end=$('plRwy').value; PATV.hand=$('plHand').value; document.querySelectorAll('[data-leg]').forEach(c=>PATV.legs[c.dataset.leg]=c.checked); $('mPat').classList.toggle('on',PATV.on); };
 $('dPat').querySelectorAll('input,select').forEach(i=>i.onchange=plSync);
