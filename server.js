@@ -60,8 +60,9 @@ gss.on('connection',(ws,req,s)=>AUTH.gateConnection(ws,s));
 const clients=new Map();            // id -> {ws,id,name,role,admin,canTalk,muted}
 const floor={radio:null,phone:null};
 let lastState={wx:null,traffic:{}}, nextId=1;
-const send=(c,m)=>{ try{ c.ws.readyState===1&&c.ws.send(JSON.stringify(m)); }catch(e){} };
-const all=(m,except)=>clients.forEach(c=>{ if(c!==except) send(c,m); });
+const send=(c,m)=>{ try{ c.ws.readyState===1&&c.ws.send(typeof m==='string'?m:JSON.stringify(m)); }catch(e){} };
+// encode once for everyone (traffic goes out 10x a second to every screen; the free server has little CPU)
+const all=(m,except)=>{ const s=JSON.stringify(m); clients.forEach(c=>{ if(c!==except) send(c,s); }); };
 const peerList=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,admin:c.admin,canTalk:c.canTalk,canControl:c.canControl,muted:c.muted}));
 // owners' permission panel: same list plus e-mail and owner flag (only sent to owners)
 const people=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,canTalk:c.canTalk,canControl:c.canControl,muted:c.muted,
@@ -109,7 +110,10 @@ wss.on('connection',(ws,req,sess)=>{
         clients.set(c.id,c);
         send(c,{t:'welcome',id:c.id,admin:c.admin,peers:peerList(),floor,state:lastState});
         all({t:'join',peer:{id:c.id,name:c.name,role:c.role}},c); pushPeers(); break; }
-      case 'state': if(c.role==='pilot'&&c.canControl&&m.state){ if(m.state.wx) lastState.wx=m.state.wx; if(m.state.traffic) lastState.traffic[c.id]=m.state.traffic; all({t:'state',from:c.id,state:m.state},c); } break;
+      case 'state': if(c.role==='pilot'&&c.canControl&&m.state){ if(m.state.wx) lastState.wx=m.state.wx; if(m.state.traffic) lastState.traffic[c.id]=m.state.traffic; const out=JSON.stringify({t:'state',from:c.id,state:m.state}), slim=!m.state.wx;
+        // a screen on a slow connection that is still behind: skip this traffic update (the next one replaces it anyway)
+        // instead of queueing more, so it catches up instead of falling further behind. Weather changes are always sent.
+        clients.forEach(x=>{ if(x!==c&&!(slim&&x.ws.bufferedAmount>131072)) send(x,out); }); } break;
       case 'cmd': if(c.canControl) all({t:'cmd',from:c.id,cmd:m.cmd},c); break;            // pilot-to-pilot aircraft commands
       case 'ptt': {
         const ch=m.ch==='phone'?'phone':'radio';

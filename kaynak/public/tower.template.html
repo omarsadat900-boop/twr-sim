@@ -184,7 +184,7 @@ function remoteCur(c){ WXL.cur=c; WXR_t=Date.now(); WXR=null; const n=Date.now()
 function wxNow(){ return (WXR && Date.now()-WXR_t<4000) ? WXR : {inp:WXL.inp,cur:WXL.cur,hist:WXL.hist}; }
 function applyRemote(w){ if(!w||!w.inp) return; Object.assign(WXL.inp,w.inp); if(w.cur){ WXR={inp:w.inp,cur:w.cur,hist:w.hist||[]}; WXR_t=Date.now(); } if(Array.isArray(w.hist)) WXL.hist=w.hist.slice();   // the pilot's history wins (it restarts when a new wind is typed)
   document.getElementById('wxSrc').textContent='Hava durumu pilot (instructor) ekranından geliyor. Sadece pilot değiştirebilir.'; }
-try{ const bc=new BroadcastChannel('twrsim'); bc.onmessage=e=>{ if(e.data&&e.data.t==='state'){ applyRemote(e.data.wx); window.__sb=e.data.sb||[]; window.__traffic=window.__traffic||{}; window.__traffic.local=e.data.traffic||[]; } }; }catch(e){}
+try{ const bc=new BroadcastChannel('twrsim'); bc.onmessage=e=>{ if(e.data&&e.data.t==='state'){ applyRemote(e.data.wx); window.__sb=e.data.sb||[]; window.__traffic=window.__traffic||{}; window.__traffic.local=e.data.traffic||[]; window.__clkMsg&&window.__clkMsg('local',window.__traffic.local,performance.timeOrigin+performance.now()); } }; }catch(e){}
 try{ const w=JSON.parse(localStorage.getItem('twrsim.wx')||'null'); if(w&&w.inp) Object.assign(WXL.inp,w.inp); }catch(e){}
 for(let i=0;i<5;i++) WXL.tick(1);
 
@@ -256,7 +256,7 @@ ptt.addEventListener('pointerdown',e=>{ e.preventDefault(); setPTT(true); });
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>ptt.addEventListener(ev,()=>setPTT(false)));
 tel.addEventListener('click',()=>{ if(!NET.server) tel.classList.toggle('on'); });
 NET.start({role:'atc', ui:{fstate, ptt, tel, who:document.getElementById('whoList'), count:document.getElementById('nWho')},
-  onState:(st,from)=>{ if(st&&st.wx) applyRemote(st.wx); if(st&&st.sb) window.__sb=st.sb; if(st&&st.wxc) remoteCur(st.wxc); window.__traffic=window.__traffic||{}; if(st&&st.traffic){ if(Array.isArray(st.traffic)) window.__traffic[from||'p']=st.traffic; else Object.assign(window.__traffic,st.traffic); } }, toast:m=>{ const h=document.getElementById('help'); h.textContent=m; h.style.color='#ffb4b4'; setTimeout(()=>{ h.style.color=''; },4000); } });
+  onState:(st,from)=>{ if(st&&st.wx) applyRemote(st.wx); if(st&&st.sb) window.__sb=st.sb; if(st&&st.wxc) remoteCur(st.wxc); window.__traffic=window.__traffic||{}; if(st&&st.traffic){ if(Array.isArray(st.traffic)){ window.__traffic[from||'p']=st.traffic; window.__clkMsg&&window.__clkMsg(from||'p',st.traffic,performance.timeOrigin+performance.now()); } else Object.assign(window.__traffic,st.traffic); } }, toast:m=>{ const h=document.getElementById('help'); h.textContent=m; h.style.color='#ffb4b4'; setTimeout(()=>{ h.style.color=''; },4000); } });
 
 document.getElementById('toggle').onclick=()=>{ const s=document.getElementById('side'); s.classList.toggle('hide');
   document.getElementById('toggle').textContent=togLbl(); dispatchEvent(new Event('resize')); };
@@ -1057,31 +1057,66 @@ function needGLB(type){ const f=GLB_FILES[type]; if(!f||!GLB_LDR||GLB_REQ[type])
   },undefined,e=>console.warn('3D model yüklenemedi:',f[0],e&&e.message)); }
 const TRAFFIC_SCALE=2.0, VEH_SCALE=3.5, BUS_SCALE=3.0, VEHLEN={'Fire truck':12,'Police':4.6,'Ambulance':6.5,'Follow-me':5.2,'Passenger bus':13.8,'Catering truck':9};
 let lastTF=0;
-const INTERP_MS=250, CLK={off:0,s:[]};
-// sender->here clock offset: the smallest delay seen in the last 20 s, followed slowly (≤2 ms per second) so the render
-// time never jumps when an old minimum drops out of the window (those jumps made traffic step / 'walk' on Windows)
-function clkSample(d){ const n=performance.now(); CLK.s.push([n,d]); while(CLK.s.length&&n-CLK.s[0][0]>20000) CLK.s.shift(); let m=Infinity; for(const q of CLK.s) if(q[1]<m) m=q[1];
-  if(CLK.t==null||Math.abs(m-CLK.off)>400){ CLK.off=m; CLK.t=n; return; } const dt=Math.max(0,n-CLK.t)/1000; CLK.t=n; CLK.off+=Math.max(-2*dt,Math.min(2*dt,m-CLK.off)); }
+// Network smoothing (jitter buffer). Each sender (a pilot screen over the network, or this browser's own pilot tab) has its own
+// clock and its own delay, so each gets its own clock offset and its own buffer:
+//  - off: sender->here clock offset = the smallest delay seen in the last 20 s, followed slowly (<=10 ms per second, 1% playback speed) so the render
+//    time never jumps when an old minimum drops out of the window (those jumps made traffic step / 'walk' on Windows)
+//  - buf: how far in the past we draw. It grows with the measured network jitter (90th percentile of the extra delay) plus about
+//    two send intervals, so a late message (slow Wi-Fi, a busy server) no longer leaves the aircraft without a sample to move
+//    towards. It grows quickly when the network gets worse and shrinks slowly, so playback speed barely changes.
+const BUF_MIN=150, BUF_MAX=800, CLKS={};
+function clkFor(src){ return CLKS[src]||(CLKS[src]={off:0,s:[],t:null,buf:300,goal:300,lt:null,lastTs:0,gap:100}); }
+function clkSample(src,at,ts){ const C=clkFor(src), n=performance.now(), d=at-ts;
+  if(C.lastTs&&ts>C.lastTs){ const g=ts-C.lastTs; if(g<2000) C.gap+=(g-C.gap)*0.1; } C.lastTs=Math.max(C.lastTs,ts);
+  C.s.push([n,d]); while(C.s.length&&n-C.s[0][0]>20000) C.s.shift();
+  let m=Infinity; for(const q of C.s) if(q[1]<m) m=q[1];
+  if(C.t==null||Math.abs(m-C.off)>400){ C.off=m; C.t=n; }
+  else { const dt=Math.max(0,n-C.t)/1000; C.t=n; C.off+=Math.max(-10*dt,Math.min(10*dt,m-C.off)); }
+  // jitter over the last 10 s
+  const ex=[]; for(const q of C.s) if(n-q[0]<10000) ex.push(q[1]-C.off); ex.sort((a,b)=>a-b);
+  const j=ex.length?Math.max(0,ex[Math.min(ex.length-1,Math.floor(ex.length*0.9))]):0;
+  C.goal=Math.max(BUF_MIN,Math.min(BUF_MAX,j+C.gap*1.8+40)); if(!C.started){ C.started=true; C.buf=C.goal; } }
+function clkStep(C,dtMs){ const up=dtMs*0.05, dn=dtMs*0.015; if(C.goal>C.buf) C.buf=Math.min(C.goal,C.buf+up); else C.buf=Math.max(C.goal,C.buf-dn); }
+window.__clk=CLKS; window.__clkMsg=(s,l,t)=>clkMsg(s,l,t);
+// one clock sample per received message (not per aircraft): arrival time vs the newest time stamp in it
+function clkMsg(src,list,at){ const C=clkFor(src); if(!list||list===C.lt) return; C.lt=list; let mx=0; for(const a of list) if(a.ts>mx) mx=a.ts; if(mx) clkSample(src,at,mx); }
+// position, height and heading of one aircraft at render time rt, from its sample buffer (interpolate; past the newest sample,
+// keep moving with the last speed and turn rate for at most 0.5 s)
+function sampleAt(B,rt){ let i=B.length-1; while(i>0&&B[i].ts>rt) i--; let x,y,al,hd;
+  if(i===B.length-1||B[i].ts>rt){ const s=B[i], ex=Math.max(0,Math.min(0.5,(rt-s.ts)/1000)); x=s.p[0]+s.v[0]*ex; y=s.p[1]+s.v[1]*ex; al=s.alt+s.vz*ex; hd=s.h;
+    if(i>0&&(s.v[0]||s.v[1])){ const q=B[i-1], dts=(s.ts-q.ts)/1000; if(dts>0.02&&dts<3) hd+=((((s.h-q.h)%360)+540)%360-180)/dts*ex; } }   // keep turning while ahead of the samples, as the position does
+  else { const s=B[i], n=B[i+1], f=(rt-s.ts)/Math.max(1,n.ts-s.ts); x=s.p[0]+(n.p[0]-s.p[0])*f; y=s.p[1]+(n.p[1]-s.p[1])*f; al=s.alt+(n.alt-s.alt)*f; hd=s.h+((((n.h-s.h)%360)+540)%360-180)*f; }
+  return [x,y,al,hd]; }
 function trafficFrame(now){
   const T=window.__traffic||{}, seen=new Set(), dt=Math.min(0.2,lastTF?(now-lastTF)/1000:0.016); lastTF=now;
   const k=1-Math.exp(-dt*9), kh=1-Math.exp(-dt*7);
   // one sample stream per aircraft: the same traffic can arrive both from this browser and over the network
-  const best=new Map(); for(const list of Object.values(T)) for(const a of (list||[])){ const b=best.get(a.id); if(!b||(a.ts||0)>(b.ts||0)) best.set(a.id,a); }
   const wall=performance.timeOrigin+now;   // wall-clock time of this frame
-  for(const a of best.values()){
+  // one clock sample per received message (not per aircraft): arrival time vs the newest time stamp in it
+  for(const src in T){ const list=T[src]; if(!list||!list.length||list===(clkFor(src).lt)) continue; clkMsg(src,list,wall); }   // (lists from the join snapshot)
+  for(const src in CLKS) clkStep(CLKS[src],dt*1000);
+  const best=new Map(); for(const src in T) for(const a of (T[src]||[])){ const b=best.get(a.id); if(!b||(a.ts||0)>(b.a.ts||0)) best.set(a.id,{a,src}); }
+  for(const {a,src} of best.values()){
     seen.add(a.id); let o=objs.get(a.id);
     if(!o||o.type!==a.type){ if(o){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); } if(a.kind!=='veh') needGLB(a.type); else needVehGLB(a.type); o={g:a.kind==='veh'?MODELS.vehicle(a.type):MODELS.aircraft(a.type,a.airline,a.cs),buf:[],type:a.type}; scene.add(o.g); objs.set(a.id,o); if(a.kind==='ac') o.lt=acLights(o); }
     const ts=a.ts||null, key=ts||(a.pos[0]+','+a.pos[1]+','+a.hdg+','+a.alt);
-    if(o.key!==key){ o.key=key; const sts=ts||wall; clkSample(wall-sts);
+    const C=clkFor(o.src||src), rtPrev=o.rt;
+    let fresh=false;
+    if(o.key!==key){ o.key=key; o.src=src; const sts=ts||wall;
       const s={ts:sts,p:a.pos.slice(),alt:a.alt,h:a.hdg,v:a.v||[0,0],vz:a.vz||0}, L=o.buf[o.buf.length-1];
-      if(o.rep!==(a.rep||0)||!L||Math.hypot(s.p[0]-L.p[0],s.p[1]-L.p[1])>300){ o.rep=a.rep||0; o.buf=[s]; o.r=null; }
-      else if(s.ts>L.ts){ o.buf.push(s); if(o.buf.length>24) o.buf.shift(); } }
+      if(o.rep!==(a.rep||0)||!L||Math.hypot(s.p[0]-L.p[0],s.p[1]-L.p[1])>300){ o.rep=a.rep||0; o.buf=[s]; o.r=null; o.err=null; }
+      else if(s.ts>L.ts){ o.buf.push(s); if(o.buf.length>40) o.buf.shift(); fresh=true; } }
     // render a little in the past and interpolate between the two samples around that moment (smooth on any network)
-    const rt=wall-CLK.off-INTERP_MS, B=o.buf; let x,y,al,hd;
-    let i=B.length-1; while(i>0&&B[i].ts>rt) i--;
-    if(i===B.length-1||B[i].ts>rt){ const s=B[i], ex=Math.max(0,Math.min(0.5,(rt-s.ts)/1000)); x=s.p[0]+s.v[0]*ex; y=s.p[1]+s.v[1]*ex; al=s.alt+s.vz*ex; hd=s.h;
-      if(i>0&&(s.v[0]||s.v[1])){ const q=B[i-1], dts=(s.ts-q.ts)/1000; if(dts>0.02&&dts<3) hd+=((((s.h-q.h)%360)+540)%360-180)/dts*ex; } }   // keep turning while ahead of the samples, as the position does
-    else { const s=B[i], n=B[i+1], f=(rt-s.ts)/Math.max(1,n.ts-s.ts); x=s.p[0]+(n.p[0]-s.p[0])*f; y=s.p[1]+(n.p[1]-s.p[1])*f; al=s.alt+(n.alt-s.alt)*f; hd=s.h+((((n.h-s.h)%360)+540)%360-180)*f; }
+    const rt=wall-C.off-C.buf, B=o.buf; o.rt=rt;
+    // a late sample can disagree with where the aircraft was drawn while it was running ahead of the samples: instead of
+    // jumping there, glide over in a fraction of a second (the difference is measured at the previous frame's render time)
+    if(fresh&&o.r&&rtPrev!=null){ const q=sampleAt(B,rtPrev), sh=o.shown||[o.r[0],o.r[1],o.ra,o.rh];
+      const e=[sh[0]-q[0],sh[1]-q[1],sh[2]-q[2],((((sh[3]-q[3])%360)+540)%360-180)];
+      o.err=Math.hypot(e[0],e[1])<60&&Math.abs(e[2])<300?e:null; }
+    let [x,y,al,hd]=sampleAt(B,rt);
+    if(o.err){ const E=o.err, f=Math.exp(-dt/0.12); E[0]*=f; E[1]*=f; E[2]*=f; E[3]*=f; x+=E[0]; y+=E[1]; al+=E[2]; hd+=E[3];
+      if(Math.abs(E[0])+Math.abs(E[1])<0.01&&Math.abs(E[3])<0.01) o.err=null; }
+    o.shown=[x,y,al,hd];
     if(!o.r){ o.r=[x,y]; o.ra=al; o.rh=hd; } else { o.r[0]=x; o.r[1]=y; o.ra=al; o.rh=hd; }
     const h=a.kind==='veh'?0:Math.max(0,(o.ra-DATA.elev_ft)*0.3048);
     MODELS.animate(o.g,now/1000,{eng:a.kind==='ac'&&a.eng!==false,ias:a.ias});
