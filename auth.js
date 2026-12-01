@@ -1,0 +1,174 @@
+// TWR SİM sign-in: accounts (name, e-mail, password) that an owner must approve, a signed session cookie,
+// the owner list, and the per-join approval. Sign-in is always on; only NO_SIGNIN=1 (local testing) turns it off.
+'use strict';
+const crypto=require('crypto');
+const ACC=require('./accounts');
+
+const ENABLED=process.env.NO_SIGNIN!=='1'||!!process.env.RENDER;
+const OWNERS=new Set((process.env.OWNER_EMAILS||'').split(/[,;\s]+/).map(s=>s.trim().toLowerCase()).filter(Boolean));
+const OWNER_CODE=process.env.OWNER_SETUP_CODE||'';          // owners type this once when they create their own account
+const CAPTCHA_SITE=process.env.RECAPTCHA_SITE_KEY||'', CAPTCHA_SECRET=process.env.RECAPTCHA_SECRET||'';
+// on Render the "I'm not a robot" check is required; without its keys new registrations stay closed
+const REG_OPEN=!process.env.RENDER||!!(CAPTCHA_SITE&&CAPTCHA_SECRET);
+// Without SESSION_SECRET a new key is made at every start, so people sign in again after the server restarts or wakes.
+const SECRET=process.env.SESSION_SECRET||crypto.randomBytes(32).toString('hex');
+const COOKIE='twr_s', SESSION_DAYS=30;
+const GRANT_LOAD_MS=2*60*1000;    // time an approved guest has to open the page
+const GRANT_GRACE_MS=60*1000;     // a dropped connection may come back within this time without a new approval
+const REQUEST_MS=3*60*1000;       // an unanswered request is dropped after this
+
+const isOwner=email=>!!email&&OWNERS.has(String(email).toLowerCase());
+const b64u=b=>Buffer.from(b).toString('base64url');
+const fullName=u=>(u.first+' '+u.last).trim();
+
+// ---------- session cookie ----------
+function sign(s){ return crypto.createHmac('sha256',SECRET).update(s).digest('base64url'); }
+function makeCookie(user,secure){
+  const body=b64u(JSON.stringify({e:user.email,x:Date.now()+SESSION_DAYS*864e5}));
+  return `${COOKIE}=${body}.${sign(body)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS*86400}${secure?'; Secure':''}`;
+}
+const clearCookie=secure=>`${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure?'; Secure':''}`;
+// A session counts only while its account exists and is approved, so deleting an account locks it out at once.
+function session(req){
+  const raw=(req.headers.cookie||'').split(/;\s*/).find(p=>p.startsWith(COOKIE+'='));
+  if(!raw) return null;
+  const [body,sig]=raw.slice(COOKIE.length+1).split('.');
+  if(!body||!sig) return null;
+  const want=sign(body);
+  if(want.length!==sig.length||!crypto.timingSafeEqual(Buffer.from(want),Buffer.from(sig))) return null;
+  try{ const s=JSON.parse(Buffer.from(body,'base64url').toString()); if(!s.e||s.x<Date.now()) return null;
+    const u=ACC.get(s.e); if(!u||u.status!=='active') return null;
+    return {email:u.email,name:fullName(u),owner:isOwner(u.email)}; }catch(e){ return null; }
+}
+const isSecure=req=>!!req.socket.encrypted||String(req.headers['x-forwarded-proto']||'').split(',')[0]==='https';
+const clientIp=req=>String(req.headers['x-forwarded-for']||'').split(',')[0].trim()||req.socket.remoteAddress||'';
+
+// ---------- brute-force brake: per IP and per e-mail, 10 tries per 15 min ----------
+const tries=new Map();
+function tooMany(key){ const now=Date.now(), t=(tries.get(key)||[]).filter(x=>now-x<15*60e3); t.push(now); tries.set(key,t); return t.length>10; }
+
+// ---------- "I'm not a robot" (Google reCAPTCHA v2) ----------
+async function captchaOk(token,ip){
+  if(!CAPTCHA_SECRET) return !process.env.RENDER;                  // local test without keys
+  if(!token) return false;
+  try{ const r=await fetch('https://www.google.com/recaptcha/api/siteverify',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({secret:CAPTCHA_SECRET,response:String(token),remoteip:ip})});
+    const j=await r.json(); return !!j.success; }catch(e){ console.log('captcha check failed:',e.message); return false; }
+}
+
+// ---------- register / sign in ----------
+const EMAIL_RE=/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+const clean=(v,n)=>String(v||'').replace(/\s+/g,' ').trim().slice(0,n);
+// returns {ok, status} or {error}
+async function register(b,ip){
+  if(!REG_OPEN) return {error:'closed'};
+  if(tooMany('reg:'+ip)) return {error:'slow'};
+  const first=clean(b.first,30), last=clean(b.last,30), email=clean(b.email,120).toLowerCase(), pw=String(b.password||'');
+  if(!first||!last) return {error:'name'};
+  if(!EMAIL_RE.test(email)) return {error:'email'};
+  if(pw.length<8||pw.length>200) return {error:'password'};
+  const owner=isOwner(email);
+  if(owner&&(!OWNER_CODE||String(b.ownerCode||'')!==OWNER_CODE)) return {error:b.ownerCode?'ownercode':'needownercode'};
+  if(!(await captchaOk(b.captcha,ip))) return {error:'captcha'};
+  const old=ACC.get(email);
+  if(old&&!(owner&&old.status!=='active')) return {error:old.status==='pending'?'pending':'exists'};
+  const u={email,first,last,status:owner?'active':'pending',created:Date.now()};
+  await ACC.setPassword(u,pw); await ACC.put(u);
+  if(!owner) toOwners({t:'reg',user:pub(u)});
+  pushAccounts();
+  return {ok:true,status:u.status};
+}
+async function login(b,ip){
+  const email=clean(b.email,120).toLowerCase();
+  if(tooMany('login:'+ip)||tooMany('login:'+email)) return {error:'slow'};
+  const u=ACC.get(email);
+  if(!u||!(await ACC.checkPassword(u,String(b.password||'')))) return {error:'wrong'};
+  if(u.status!=='active') return {error:'pending'};
+  return {ok:true,user:{email:u.email,name:fullName(u),owner:isOwner(u.email)}};
+}
+const pub=u=>({email:u.email,name:fullName(u),status:u.status,owner:isOwner(u.email),created:u.created});
+const accountList=()=>ACC.all().map(pub).sort((a,b)=>(a.status===b.status?0:a.status==='pending'?-1:1)||b.created-a.created);
+function pushAccounts(){ toOwners({t:'accounts',list:accountList()}); }
+// owner decisions on accounts: approve a pending one, or delete one (which also ends its sessions)
+async function accountOp(m,by){
+  const u=ACC.get(m.email); if(!u||isOwner(u.email)) return;
+  if(m.op==='approve'&&u.status==='pending'){ u.status='active'; u.approvedBy=by.email; await ACC.put(u); toOwners({t:'regdone',email:u.email,ok:true,by:by.name}); }
+  if(m.op==='delete'){ const wasPending=u.status==='pending'; await ACC.del(u.email); revoke(u.email); kickAccount(u.email);
+    if(wasPending) toOwners({t:'regdone',email:u.email,ok:false,by:by.name}); }
+  pushAccounts();
+}
+let kickAccount=()=>{};
+
+// ---------- approvals ----------
+// grants: email -> {role, conns, exp, perm}. A guest's grant lasts while they are connected, plus a short grace after.
+// perm = {talk, control}: talk = may use PTT/phone; control = (pilot) may change traffic and weather, otherwise watch only.
+// The last permissions an owner gave someone are remembered (until the server restarts) and offered again next time.
+const grants=new Map(), remembered=new Map();
+const normPerm=p=>({talk:!(p&&p.talk===false),control:!(p&&p.control===false)});
+const lastPerm=email=>remembered.get(email)||{talk:true,control:true};
+function permOf(email){ const g=grants.get(email); return g?g.perm:lastPerm(email); }
+function setPerm(email,patch){
+  const p={...permOf(email),...patch}; remembered.set(email,p);
+  const g=grants.get(email); if(g) g.perm=p;
+  gates.forEach(x=>{ if(x.s.email===email&&!x.s.owner) gsend(x,{t:'perm',perm:p}); });
+  return p; }
+function grantOk(email,role){
+  const g=grants.get(email);
+  if(!g) return false;
+  if(g.role!==role||(g.conns<=0&&Date.now()>g.exp)){ if(g.conns<=0&&Date.now()>g.exp) grants.delete(email); return false; }
+  return true;
+}
+function grantUse(email){ const g=grants.get(email); if(g) g.conns++; return g; }
+function grantDrop(email){ const g=grants.get(email); if(!g) return; g.conns=Math.max(0,g.conns-1); if(!g.conns) g.exp=Date.now()+GRANT_GRACE_MS; }
+
+// gates: the /gate socket on every signed-in page. Owners get the approve/deny cards there; guests ask and wait there.
+const gates=new Set(), requests=new Map(); let nextReq=1, ownerInGame=()=>false, onOwnerMsg=()=>{}, people=()=>[];
+const gsend=(g,m)=>{ try{ g.ws.readyState===1&&g.ws.send(JSON.stringify(m)); }catch(e){} };
+const ownerGates=()=>[...gates].filter(g=>g.s.owner);
+const ownerOnline=()=>ownerGates().length>0||ownerInGame();
+const toOwners=m=>ownerGates().forEach(g=>gsend(g,m));
+function closeRequest(r,guestMsg,ownerMsg){
+  if(!requests.has(r.id)) return;
+  requests.delete(r.id); clearTimeout(r.timer);
+  if(guestMsg) gsend(r.gate,guestMsg);
+  toOwners({t:'askdone',rid:r.id,...ownerMsg});
+}
+function gateConnection(ws,s){
+  const g={ws,s}; gates.add(g);
+  gsend(g,{t:'hi',owner:s.owner,name:s.name});
+  if(s.owner){ requests.forEach(r=>gsend(g,{t:'ask',rid:r.id,name:r.name,email:r.email,role:r.role,perm:lastPerm(r.email)})); gsend(g,{t:'people',list:people()});
+    gsend(g,{t:'accounts',list:accountList()}); ACC.all().filter(u=>u.status==='pending').forEach(u=>gsend(g,{t:'reg',user:pub(u)})); }
+  else if(grants.has(s.email)) gsend(g,{t:'perm',perm:grants.get(s.email).perm});
+  ws.on('message',raw=>{
+    let m; try{ m=JSON.parse(raw); }catch(e){ return; }
+    if(m.t==='request'&&!s.owner){
+      const role=m.role==='pilot'?'pilot':'atc';
+      requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
+      if(!ownerOnline()){ gsend(g,{t:'noowner'}); return; }
+      const r={id:String(nextReq++),gate:g,email:s.email,name:s.name,role};
+      r.timer=setTimeout(()=>closeRequest(r,{t:'timeout'},{why:'timeout'}),REQUEST_MS);
+      requests.set(r.id,r);
+      toOwners({t:'ask',rid:r.id,name:r.name,email:r.email,role,perm:lastPerm(r.email)});
+      gsend(g,{t:'waiting'});
+    }
+    if(m.t==='cancel') requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
+    if(m.t==='answer'&&s.owner){
+      const r=requests.get(String(m.rid)); if(!r) return;
+      if(m.ok){ const perm=normPerm(m.perm); remembered.set(r.email,perm);
+        grants.set(r.email,{role:r.role,conns:0,exp:Date.now()+GRANT_LOAD_MS,perm}); closeRequest(r,{t:'granted',role:r.role,by:s.name},{ok:true,by:s.name}); }
+      else closeRequest(r,{t:'denied',by:s.name},{ok:false,by:s.name});
+    }
+    if(m.t==='admin'&&s.owner) onOwnerMsg(m,s);
+    if(m.t==='account'&&s.owner) accountOp(m,s).catch(e=>console.log('account op:',e.message));
+  });
+  ws.on('close',()=>{ gates.delete(g);
+    requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
+    setTimeout(()=>{ if(!ownerOnline()) requests.forEach(r=>closeRequest(r,{t:'noowner'},{why:'noowner'})); },500); });
+}
+// End a guest's access (owner kicked them): drop the grant and send their pages back to the start page.
+function revoke(email){ grants.delete(email); gates.forEach(g=>{ if(g.s.email===email&&!g.s.owner) gsend(g,{t:'ended'}); }); }
+
+module.exports={ENABLED,OWNERS,REG_OPEN,CAPTCHA_SITE,isOwner,session,makeCookie,clearCookie,isSecure,clientIp,register,login,load:ACC.load,
+  setKickAccount:f=>kickAccount=f,
+  grantOk,grantUse,grantDrop,gateConnection,revoke,permOf,setPerm,toOwners,
+  setOwnerInGame:f=>ownerInGame=f, setOwnerHandler:f=>onOwnerMsg=f, setPeople:f=>people=f};
