@@ -5187,8 +5187,17 @@ function pbbFrame(dt){ const k=1-Math.exp(-dt*0.5);
 
 // ---------- aerodrome lighting at night (LGT-04) ----------
 // NOTE: light positions follow standard ICAO spacing; LTAC-specific light types (ALS category, PAPI side) to be checked against the AIP.
-const GLOW=(()=>{ const c=document.createElement('canvas'); c.width=c.height=64; const g=c.getContext('2d'), r=g.createRadialGradient(32,32,0,32,32,32);
-  r.addColorStop(0,'rgba(255,255,255,1)'); r.addColorStop(0.22,'rgba(255,255,255,.9)'); r.addColorStop(0.5,'rgba(255,255,255,.25)'); r.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=r; g.fillRect(0,0,64,64); return new THREE.CanvasTexture(c); })();
+// glow textures are computed here, not drawn with a canvas gradient: the browser dithers canvas gradients and the
+// faint edge texels then turn into red/green/blue speckles on the GPU (the "cake sprinkles" on the night aprons).
+// RGB stays pure white; only alpha falls off.
+function glowTex(n,stops){ const d=new Uint8Array(n*n*4), h=(n-1)/2;
+  for(let j=0;j<n;j++) for(let i=0;i<n;i++){ const r=Math.min(1,Math.hypot(i-h,j-h)/(n/2)); let a=0;
+    for(let k=1;k<stops.length;k++){ const [r0,a0]=stops[k-1], [r1,a1]=stops[k]; if(r<=r1){ const t=(r-r0)/(r1-r0); a=a0+(a1-a0)*t*t*(3-2*t); break; } }
+    const o=(j*n+i)*4; d[o]=d[o+1]=d[o+2]=255; d[o+3]=Math.round(255*a); }
+  const t=new THREE.DataTexture(d,n,n,THREE.RGBAFormat); t.magFilter=THREE.LinearFilter; t.minFilter=THREE.LinearMipmapLinearFilter; t.generateMipmaps=true; t.needsUpdate=true; return t; }
+const GLOW=glowTex(64,[[0,1],[0.22,0.9],[0.5,0.25],[1,0]]);
+// apron floodlight pool: a wide flat plateau with a soft edge, so neighbouring stands merge into one evenly lit apron
+const FLOOD=glowTex(128,[[0,1],[0.5,0.92],[0.8,0.35],[1,0]]);
 function ptsLayer(list,size){ const g=new THREE.BufferGeometry(), P=[], C=[], col=new THREE.Color();
   for(const [x,y,h,c] of list){ P.push(x,h,-y); col.set(c); C.push(col.r,col.g,col.b); }
   g.setAttribute('position',new THREE.Float32BufferAttribute(P,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
@@ -5224,14 +5233,14 @@ const along=(L,step)=>{ const out=[]; for(let s=0;s<=L+0.1;s+=step) out.push(Mat
   // apron floodlights: every stand gets a lit pool round the parked aircraft. Apron 4's masts stand beside the
   // bridges; on the other aprons a 25 m mast stands ahead of the noses between every second pair of stands
   const masts=[], disc=new THREE.CircleGeometry(1,40); disc.rotateX(-Math.PI/2);
-  const discM=new THREE.MeshBasicMaterial({map:GLOW,color:'#ffe3b8',transparent:true,opacity:0.42,blending:THREE.AdditiveBlending,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4});
+  const discM=new THREE.MeshBasicMaterial({map:FLOOD,color:'#fff0d8',transparent:true,opacity:0.2,blending:THREE.AdditiveBlending,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4});
   const hv2=h=>[Math.sin(h*Math.PI/180),Math.cos(h*Math.PI/180)];
   const pool=(x,y,r)=>{ const m=new THREE.Mesh(disc,discM); m.scale.set(r,1,r); m.position.set(x,0.6,-y); m.renderOrder=4; NIGHT.add(m); };
   const byA={}; for(const st of DATA.stands) (byA[st.apron]=byA[st.apron]||[]).push(st);
   const mastM=new THREE.MeshLambertMaterial({color:'#9aa1a6'}), headM=new THREE.MeshLambertMaterial({color:'#4a5056'}); NIGHT_MATS.push(mastM,headM);
   const mastG=new THREE.CylinderGeometry(0.22,0.4,25,8), headG=new THREE.BoxGeometry(3.2,1.0,1.2);
   for(const ap in byA){ const L=byA[ap];
-    for(const st of L){ const f=hv2(st.hdg); pool(st.xy[0]-f[0]*14,st.xy[1]-f[1]*14,48); }
+    for(const st of L){ const f=hv2(st.hdg); pool(st.xy[0]-f[0]*10,st.xy[1]-f[1]*10,58); }
     if(ap==='APRON 4') continue;
     // row order: along the line the stands stand in
     const c=L.reduce((t,q)=>[t[0]+q.xy[0]/L.length,t[1]+q.xy[1]/L.length],[0,0]), f0=hv2(L[0].hdg), ax=[f0[1],-f0[0]];
