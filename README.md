@@ -13,6 +13,11 @@ Ortam değişkenleri: `PORT` (varsayılan 8080), `ADMIN_KEY` (verilirse yönetic
 Giriş her zaman açıktır. Hesabı olmayan ve onay almayan kimse oyuna giremez.
 - **Kayıt:** Ad, soyad, e-posta, şifre ve "Ben robot değilim" (Google reCAPTCHA v2) isteniyor. Kayıt, bir sahip **Hesabı aç** diyene kadar beklemede kalır; o zamana kadar giriş yapılamaz.
 - **Sahipler** (`OWNER_EMAILS`): Kendi hesaplarını aynı formla bir kez açarlar. Bu sırada `OWNER_SETUP_CODE` kodunu yazmaları gerekir; böylece başkası sahip e-postasıyla kayıt olamaz. Sahipler onaysız girer.
+- **Sahip seviyeleri:** `OWNER_EMAILS`'te ilk yazılan **baş sahip**, ikincisi **sahip**.
+  - Sahip, baş sahibin konuşma ya da kontrol yetkisini değiştiremez ve onu oyundan çıkaramaz. Baş sahip bunları sahip için yapabilir.
+  - Sahibin hesap işlemleri (hesap açma, kayıt reddetme, hesap silme) baş sahibe istek olarak düşer; baş sahip onaylarsa uygulanır.
+  - Oyun içi işlemler (girişe onay, konuşma, kontrol, çıkarma) iki sahipte de anında çalışır.
+- **Konuşma:** Yeni katılan biri varsayılan olarak konuşamaz. Sahip, onay kartında ya da panelde istediği kişilere konuşma izni verir.
 - **Her giriş:** Sahip olmayanlar her girişte çevrimiçi bir sahibin onayını bekler. Çevrimiçi sahip yoksa giriş yapılamaz.
 - **Yetkiler:** Onay kartında ve "👥 Yetkiler" panelinde ayarlanır: konuşma açık/kapalı; pilotta değiştirme ya da sadece izleme; Çıkar.
 - **Hesaplar:** Aynı panelde bekleyen kayıtlar onaylanır ya da reddedilir. Açık bir hesap silinebilir.

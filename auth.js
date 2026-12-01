@@ -18,6 +18,11 @@ const GRANT_GRACE_MS=60*1000;     // a dropped connection may come back within t
 const REQUEST_MS=3*60*1000;       // an unanswered request is dropped after this
 
 const isOwner=email=>!!email&&OWNERS.has(String(email).toLowerCase());
+// Owner rank follows the order in OWNER_EMAILS: 1 = head owner (first address), 2 = second owner, 0 = not an owner.
+// A higher owner can manage a lower one; a lower owner can't touch a higher one, and deleting an active account
+// needs the head owner (a second owner's delete becomes a request on the head owner's screen).
+const OWNER_LIST=[...OWNERS];
+const ownerRank=email=>OWNER_LIST.indexOf(String(email||'').toLowerCase())+1;
 const b64u=b=>Buffer.from(b).toString('base64url');
 const fullName=u=>(u.first+' '+u.last).trim();
 
@@ -38,7 +43,7 @@ function session(req){
   if(want.length!==sig.length||!crypto.timingSafeEqual(Buffer.from(want),Buffer.from(sig))) return null;
   try{ const s=JSON.parse(Buffer.from(body,'base64url').toString()); if(!s.e||s.x<Date.now()) return null;
     const u=ACC.get(s.e); if(!u||u.status!=='active') return null;
-    return {email:u.email,name:fullName(u),owner:isOwner(u.email)}; }catch(e){ return null; }
+    return {email:u.email,name:fullName(u),owner:isOwner(u.email),rank:ownerRank(u.email)}; }catch(e){ return null; }
 }
 const isSecure=req=>!!req.socket.encrypted||String(req.headers['x-forwarded-proto']||'').split(',')[0]==='https';
 const clientIp=req=>String(req.headers['x-forwarded-for']||'').split(',')[0].trim()||req.socket.remoteAddress||'';
@@ -86,17 +91,35 @@ async function login(b,ip){
   if(u.status!=='active') return {error:'pending'};
   return {ok:true,user:{email:u.email,name:fullName(u),owner:isOwner(u.email)}};
 }
-const pub=u=>({email:u.email,name:fullName(u),status:u.status,owner:isOwner(u.email),created:u.created});
+const pub=u=>({email:u.email,name:fullName(u),status:u.status,owner:isOwner(u.email),rank:ownerRank(u.email),created:u.created,req:u.req?{op:u.req.op,by:u.req.by}:null});
 const accountList=()=>ACC.all().map(pub).sort((a,b)=>(a.status===b.status?0:a.status==='pending'?-1:1)||b.created-a.created);
 function pushAccounts(){ toOwners({t:'accounts',list:accountList()}); }
 // owner decisions on accounts: approve a pending one, or delete one (which also ends its sessions)
+// Owner decisions on accounts: open a pending one, turn it down, or delete an active one (which also ends its sessions).
+// The head owner acts at once. A second owner's account decision becomes a request that the head owner approves or declines.
 async function accountOp(m,by){
   const u=ACC.get(m.email); if(!u||isOwner(u.email)) return;
-  if(m.op==='approve'&&u.status==='pending'){ u.status='active'; u.approvedBy=by.email; await ACC.put(u); toOwners({t:'regdone',email:u.email,ok:true,by:by.name}); }
-  if(m.op==='delete'){ const wasPending=u.status==='pending'; await ACC.del(u.email); revoke(u.email); kickAccount(u.email);
-    if(wasPending) toOwners({t:'regdone',email:u.email,ok:false,by:by.name}); }
+  const head=ownerRank(by.email)===1;
+  if(m.op==='approve'||m.op==='delete'){
+    const op=m.op==='approve'?'approve':u.status==='pending'?'reject':'delete';
+    if(op==='approve'&&u.status!=='pending') return;
+    if(head) await doAccount(u,op,by);
+    else if(!u.req){ u.req={op,by:by.name,byEmail:by.email,at:Date.now()}; await ACC.put(u); toHead({t:'acctreq',user:pub(u)}); }
+  }
+  if(m.op==='reqanswer'&&head&&u.req){ const r=u.req;
+    if(m.ok) await doAccount(u,r.op,by);
+    else { delete u.req; await ACC.put(u); toOwners({t:'acctreqdone',email:u.email,ok:false,op:r.op,by:by.name}); } }
   pushAccounts();
 }
+async function doAccount(u,op,by){
+  const r=u.req; delete u.req;
+  if(op==='approve'){ u.status='active'; u.approvedBy=by.email; await ACC.put(u); toOwners({t:'regdone',email:u.email,ok:true,by:by.name}); }
+  if(op==='reject'){ await ACC.del(u.email); toOwners({t:'regdone',email:u.email,ok:false,by:by.name}); }
+  if(op==='delete') await removeAccount(u);
+  if(r) toOwners({t:'acctreqdone',email:u.email,ok:true,op:r.op,by:by.name});
+}
+async function removeAccount(u){ await ACC.del(u.email); revoke(u.email); kickAccount(u.email); }
+const toHead=m=>gates.forEach(g=>{ if(g.s.owner&&g.s.rank===1) gsend(g,m); });
 let kickAccount=()=>{};
 
 // ---------- approvals ----------
@@ -104,11 +127,14 @@ let kickAccount=()=>{};
 // perm = {talk, control}: talk = may use PTT/phone; control = (pilot) may change traffic and weather, otherwise watch only.
 // The last permissions an owner gave someone are remembered (until the server restarts) and offered again next time.
 const grants=new Map(), remembered=new Map();
-const normPerm=p=>({talk:!(p&&p.talk===false),control:!(p&&p.control===false)});
-const lastPerm=email=>remembered.get(email)||{talk:true,control:true};
+const normPerm=p=>({talk:!!(p&&p.talk===true),control:!(p&&p.control===false)});
+// a newcomer can't talk until an owner ticks "Konuşabilir" (on the approval card or in the panel)
+const lastPerm=email=>remembered.get(email)||{talk:false,control:true};
+// a second owner talks and controls unless the head owner turned it off
+const ownerPerm=email=>remembered.get(email)||{talk:true,control:true};
 function permOf(email){ const g=grants.get(email); return g?g.perm:lastPerm(email); }
 function setPerm(email,patch){
-  const p={...permOf(email),...patch}; remembered.set(email,p);
+  const p={...(isOwner(email)?ownerPerm(email):permOf(email)),...patch}; remembered.set(email,p);
   const g=grants.get(email); if(g) g.perm=p;
   gates.forEach(x=>{ if(x.s.email===email&&!x.s.owner) gsend(x,{t:'perm',perm:p}); });
   return p; }
@@ -135,9 +161,10 @@ function closeRequest(r,guestMsg,ownerMsg){
 }
 function gateConnection(ws,s){
   const g={ws,s}; gates.add(g);
-  gsend(g,{t:'hi',owner:s.owner,name:s.name});
+  gsend(g,{t:'hi',owner:s.owner,rank:s.rank||0,name:s.name});
   if(s.owner){ requests.forEach(r=>gsend(g,{t:'ask',rid:r.id,name:r.name,email:r.email,role:r.role,perm:lastPerm(r.email)})); gsend(g,{t:'people',list:people()});
-    gsend(g,{t:'accounts',list:accountList()}); ACC.all().filter(u=>u.status==='pending').forEach(u=>gsend(g,{t:'reg',user:pub(u)})); }
+    gsend(g,{t:'accounts',list:accountList()}); ACC.all().filter(u=>u.status==='pending').forEach(u=>gsend(g,{t:'reg',user:pub(u)}));
+    if(s.rank===1) ACC.all().filter(u=>u.req).forEach(u=>gsend(g,{t:'acctreq',user:pub(u)})); }
   else if(grants.has(s.email)) gsend(g,{t:'perm',perm:grants.get(s.email).perm});
   ws.on('message',raw=>{
     let m; try{ m=JSON.parse(raw); }catch(e){ return; }
@@ -168,7 +195,7 @@ function gateConnection(ws,s){
 // End a guest's access (owner kicked them): drop the grant and send their pages back to the start page.
 function revoke(email){ grants.delete(email); gates.forEach(g=>{ if(g.s.email===email&&!g.s.owner) gsend(g,{t:'ended'}); }); }
 
-module.exports={ENABLED,OWNERS,REG_OPEN,CAPTCHA_SITE,isOwner,session,makeCookie,clearCookie,isSecure,clientIp,register,login,load:ACC.load,
+module.exports={ENABLED,ownerRank,ownerPerm,OWNERS,REG_OPEN,CAPTCHA_SITE,isOwner,session,makeCookie,clearCookie,isSecure,clientIp,register,login,load:ACC.load,
   setKickAccount:f=>kickAccount=f,
   grantOk,grantUse,grantDrop,gateConnection,revoke,permOf,setPerm,toOwners,
   setOwnerInGame:f=>ownerInGame=f, setOwnerHandler:f=>onOwnerMsg=f, setPeople:f=>people=f};
