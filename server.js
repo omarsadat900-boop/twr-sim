@@ -65,23 +65,24 @@ const all=(m,except)=>clients.forEach(c=>{ if(c!==except) send(c,m); });
 const peerList=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,admin:c.admin,canTalk:c.canTalk,canControl:c.canControl,muted:c.muted}));
 // owners' permission panel: same list plus e-mail and owner flag (only sent to owners)
 const people=()=>[...clients.values()].map(c=>({id:c.id,name:c.name,role:c.role,canTalk:c.canTalk,canControl:c.canControl,muted:c.muted,
-  owner:!!(c.sess&&c.sess.owner),email:c.sess?c.sess.email:'',talking:floor.radio===c.id||floor.phone===c.id}));
+  owner:!!(c.sess&&c.sess.owner),rank:c.sess?c.sess.rank||0:0,email:c.sess?c.sess.email:'',talking:floor.radio===c.id||floor.phone===c.id}));
 const pushPeers=()=>{ all({t:'peers',peers:peerList(),floor}); if(AUTH.ENABLED) AUTH.toOwners({t:'people',list:people()}); };
 AUTH.setPeople(people);
 // Permission changes, from an owner's panel (/gate) or the admin buttons in the game's participant list (/ws).
-function adminOp(m){
+function adminOp(m,actor){
   const tg=clients.get(String(m.id)); if(!tg) return;
-  const v=!!m.v, ownerTarget=AUTH.ENABLED&&tg.sess&&tg.sess.owner;
+  // an owner can be managed only by a higher owner (head owner over second owner), never by a guest or an equal
+  const v=!!m.v, ownerTarget=AUTH.ENABLED&&tg.sess&&tg.sess.owner&&!(actor&&actor.rank&&actor.rank<tg.sess.rank);
   // with sign-in on, talk/control follow the person (all their tabs) and are kept with their approval
   const same=AUTH.ENABLED&&tg.sess?[...clients.values()].filter(x=>x.sess&&x.sess.email===tg.sess.email):[tg];
   if(m.op==='talk'&&!ownerTarget){ same.forEach(x=>{ x.canTalk=v; if(!v) release(x); }); if(AUTH.ENABLED&&tg.sess) AUTH.setPerm(tg.sess.email,{talk:v}); }
   if(m.op==='control'&&!ownerTarget){ same.forEach(x=>{ x.canControl=v; if(!v){ delete lastState.traffic[x.id]; all({t:'state',from:x.id,state:{traffic:[]}}); } }); if(AUTH.ENABLED&&tg.sess) AUTH.setPerm(tg.sess.email,{control:v}); }
   if(m.op==='mute'&&!ownerTarget){ tg.muted=v; if(v) release(tg); }
   if(m.op==='admin'&&!AUTH.ENABLED){ tg.admin=v; }
-  if(m.op==='kick'&&!ownerTarget){ send(tg,{t:'kicked'}); setTimeout(()=>tg.ws.close(),100); if(AUTH.ENABLED&&tg.sess) AUTH.revoke(tg.sess.email); }
+  if(m.op==='kick'&&!ownerTarget){ send(tg,{t:'kicked'}); setTimeout(()=>tg.ws.close(),100); if(AUTH.ENABLED&&tg.sess&&!tg.sess.owner) AUTH.revoke(tg.sess.email); }
   pushPeers();
 }
-AUTH.setOwnerHandler(m=>adminOp(m));
+AUTH.setOwnerHandler((m,s)=>adminOp(m,s));
 function release(c,ch){ for(const k of ch?[ch]:Object.keys(floor)) if(floor[k]===c.id){ floor[k]=null; all({t:'floor',ch:k,holder:null}); } }
 
 wss.on('connection',(ws,req,sess)=>{
@@ -100,6 +101,7 @@ wss.on('connection',(ws,req,sess)=>{
           if(!sess.owner){ if(c.grant||!AUTH.grantOk(sess.email,c.role)){ send(c,{t:'kicked'}); setTimeout(()=>ws.close(),100); break; }
             c.grant=AUTH.grantUse(sess.email); c.canTalk=c.grant.perm.talk; c.canControl=c.grant.perm.control; }
           c.admin=sess.owner;
+          if(sess.owner&&sess.rank>1){ const p=AUTH.ownerPerm(sess.email); c.canTalk=p.talk; c.canControl=p.control; }   // what the head owner set for a second owner sticks
         } else {
           const firstAdmin=![...clients.values()].some(x=>x.admin);
           c.admin=(ADMIN_KEY&&m.key===ADMIN_KEY)||(!ADMIN_KEY&&firstAdmin);
@@ -117,7 +119,7 @@ wss.on('connection',(ws,req,sess)=>{
         else release(c,ch);
         break; }
       case 'rtc': { const to=clients.get(String(m.to)); if(to) send(to,{t:'rtc',from:c.id,data:m.data}); break; }
-      case 'admin': if(AUTH.ENABLED?c.sess.owner:c.admin) adminOp(m); break;
+      case 'admin': if(AUTH.ENABLED?c.sess.owner:c.admin) adminOp(m,c.sess); break;
     }
   });
   ws.on('close',()=>{ if(c.grant) AUTH.grantDrop(c.sess.email); if(!clients.has(c.id)) return; release(c); delete lastState.traffic[c.id]; clients.delete(c.id); all({t:'leave',id:c.id}); pushPeers(); });
