@@ -626,6 +626,8 @@ function speedError(a,n){ const t=a.perf; if(!a.air) return 'Yerdeki uçağa IAS
   if(n>t.vmax) return `${t.name} için en yüksek hız ${t.vmax} kt. ${Math.round(n)} kt kabul edilmez.`; return ''; }
 const VEHTYPES=['Fire truck','Police','Ambulance','Follow-me','Passenger bus','Catering truck'];
 const VEHNAME={'Fire truck':'İtfaiye','Police':'Polis','Ambulance':'Ambulans','Follow-me':'Follow-Me','Passenger bus':'Yolcu otobüsü','Catering truck':'Catering'};
+// callsign with the type in brackets, e.g. "TC-XVL (C172)" (Ömer: sıralama listelerinde tip de yazsın)
+const csT=x=>x?`${x.cs} (${x.kind==='veh'?(VEHNAME[x.type]||x.type):x.type})`:'';
 const AIRLINES=['THY','PGT','TKJ','AJA','SXS','CAI','KKK','—'];
 const AIRLINE_NAME={THY:'Turkish Airlines',PGT:'Pegasus',TKJ:'AJet',AJA:'AJet (eski kod)',SXS:'SunExpress',CAI:'Corendon',KKK:'AtlasGlobal','—':'Yok / GA (tescil)'};
 function airlineOf(cs){ const p=cs.slice(0,3).toUpperCase(); return AIRLINES.includes(p)?p:'—'; }
@@ -783,7 +785,7 @@ function wheelStep(a,P,dt,s0){
 function alignOnRwy(a,E){ const R=RW[E], N=nosePt(a), v=[N[0]-R.thr[0],N[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1];
   a.hdg=R.qfu; a.pos=fromNose(a.type,[R.thr[0]+R.u[0]*s,R.thr[1]+R.u[1]*s],R.qfu); }
 function endPath(a){
-  const P=a.path; a.path=null; a.ias=0; a.gw=null; a.waitMsg=null; a.wl=null;
+  const P=a.path; a.path=null; a.ias=0; if(P.onEnd==='park'||P.onEnd==='lined') a.gw=null; a.gwWait=null; a.waitFor=null; a.waitMsg=null; a.wl=null;
   if(P.onEnd==='park'){ const s=STANDS[P.arg]; a.hdg=s.hdg; a.pos=a.kind==='ac'?fromNose(a.type,s.xy,s.hdg):s.xy.slice(); a.mode='parked'; a.stand=s.id; a.taxiLt=false; a.status='Park '+s.id; toast(`${a.cs} park etti: ${s.id}`); }
   else if(P.onEnd==='lined'){ alignOnRwy(a,P.arg); a.mode='lined'; a.lineEnd=P.arg; a.status='Line-up tamam '+P.arg+', kalkış bekliyor'; }
   else if(P.onEnd==='bt'){ a.mode='stopped'; a.status=`Backtrack tamam (${P.arg}), 180° Turn bekliyor`; }
@@ -1223,35 +1225,68 @@ let simLast=performance.now();
 // ---- ground traffic: keep distance, stop head-on, give way (GND-03/04) ----
 function aheadPts(P,L,step){ const out=[], end=P.cum.at(-1); for(let d=0;d<=L;d+=step){ const sp=Math.min(end,P.s+d); out.push([pathPos(P,sp)[0],d,pathPos(P,sp)[1]]); if(sp>=end) break; } return out; }
 function onGround(b){ return !b.air && b.mode!=='crash'; }
+// Who goes first at a crossing / merge:
+//  1. an aircraft already in the crossing never stops there;
+//  2. Give Way numbers: 1 before 2 before 3 ...; numbered traffic before unnumbered (unnumbered ones queue behind them);
+//  3. two unnumbered: the one that reaches the crossing first. The decision is kept for that pair, so the two never swap
+//     back and forth (that was the "saçmalama": both stopped, both started, both stopped again).
+const GWPAIR=new Map(); let GWT=0;
+function gwFirst(a,b,best){
+  const inA=best.d<8, inB=best.db<8;
+  if(inA!==inB) return inA?a:b;
+  if(a.gw!=null&&b.gw!=null&&a.gw!==b.gw) return a.gw<b.gw?a:b;
+  // numbered before unnumbered, once the numbered one is within 300 m of the crossing (an unnumbered one does not wait for traffic far away)
+  if(a.gw!=null&&b.gw==null&&best.d<300) return a; if(b.gw!=null&&a.gw==null&&best.db<300) return b;
+  const k=a.id<b.id?a.id+'|'+b.id:b.id+'|'+a.id, c=GWPAIR.get(k);
+  if(c&&GWT-c.t<5){ c.t=GWT; return c.w===a.id?a:b; }
+  const ta=best.d/Math.max(a.ias*KT,2), tb=best.db/Math.max(b.ias*KT,2);
+  const w=Math.abs(ta-tb)>1.5?(ta<tb?a:b):(a.id<b.id?a:b);
+  GWPAIR.set(k,{w:w.id,t:GWT}); return w; }
+// true if b is (through a chain) waiting for a: then a must not wait for b, or nobody moves
+function gwLoop(b,a){ let x=b; for(let i=0;i<10&&x&&x.gwWait;i++){ if(x.gwWait===a.id) return true; x=TR.find(t=>t.id===x.gwWait); } return false; }
+function waitLoop(b,a){ let x=b; for(let i=0;i<10&&x&&x.waitFor&&x.path;i++){ if(x.waitFor===a.id) return true; x=TR.find(t=>t.id===x.waitFor); } return false; }
 function groundLimit(a,P){
-  let lim=null, msg=null; const gap0=followGap(a), ahead=aheadPts(P,Math.max(260,gap0*2.2),5);
+  let lim=null, msg=null, wf=null; const gap0=followGap(a), ahead=aheadPts(P,Math.max(260,gap0*2.2),5);
   for(const b of TR){ if(b===a||!onGround(b)) continue;
     const w=0.5*(span(a)+span(b))/2+5; let hit=null;
     for(const [q,d,h] of ahead){ if(d<1) continue; const dd=dist(q,b.pos); if(hit&&d>hit.d0+2*w) break; if(dd<w&&(!hit||dd<hit.dd)) hit={d,h,dd,d0:hit?hit.d0:d}; }
     if(!hit){ // also catch an object right beside/at us that is in front
       const v=hv(P.back?a.hdg+180:a.hdg), r=[b.pos[0]-a.pos[0],b.pos[1]-a.pos[1]], al=r[0]*v[0]+r[1]*v[1], lat=Math.abs(r[0]*v[1]-r[1]*v[0]);
-      if(al>0&&al<(len(a)+len(b))/2+gap0&&lat<w) hit={d:al,h:a.hdg}; }
+      if(al>0&&al<(len(a)+len(b))/2+15&&lat<w) hit={d:al,h:a.hdg,dd:lat}; }
     if(!hit) continue;
+    // b is (through a chain) waiting for me: if we just wait for each other nobody moves. One goes (Give Way number, else a fixed
+    // order for the pair), as long as b's body is not right on my line.
+    if(waitLoop(b,a)){ let pd=1e9; for(const [q,d] of ahead){ if(d>150) break; pd=Math.min(pd,dist(q,b.pos)); }
+      const clear=pd>0.3*(Math.max(span(a),len(a))+Math.max(span(b),len(b)));               // my route passes b's body with room
+      const bOnMe=!!b.path&&aheadPts(b.path,150,5).some(([q])=>dist(q,a.pos)<w);            // b really cannot go while I stand here
+      if(clear&&(bOnMe||gwFirst(a,b,{d:99,db:99})===a)) continue; }
     const gap=hit.d-(len(a)+len(b))/2, bMoving=b.path&&b.ias>0.5&&b.mode!=='hold-taxi'&&!b.blocked;
     const bh=b.path?pathPos(b.path,Math.min(b.path.cum.at(-1),b.path.s+35))[1]:b.hdg, rel=Math.abs(norm180(bh-hit.h));
-    if(bMoving&&rel>120&&gap<gap0*1.6&&!P.back){ // nose to nose: both stop and wait for a new instruction
+    // nose to nose: both stop and wait for a new instruction. Only when b's own route really runs into me; two aircraft that
+    // meet at a junction from opposite sides and both turn off the same way are not head-on (they used to freeze there forever)
+    if(bMoving&&rel>120&&gap<gap0*1.6&&!P.back&&aheadPts(b.path,dist(a.pos,b.pos)+30,6).some(([q])=>dist(q,a.pos)<w)){
       a.blocked='headon'; if(!b.blocked&&!(b.path&&b.path.back)) b.blocked='headon';
-      a.status='Karşı trafik ('+b.cs+'): durdu, yeni talimat bekliyor'; b.status='Karşı trafik ('+a.cs+'): durdu, yeni talimat bekliyor'; toast(`${a.cs} ve ${b.cs} burun buruna: ikisi de durdu`); renderStrips(); return 0; }
+      a.status='Karşı trafik ('+csT(b)+'): durdu, yeni talimat bekliyor'; b.status='Karşı trafik ('+csT(a)+'): durdu, yeni talimat bekliyor'; toast(`${a.cs} ve ${b.cs} burun buruna: ikisi de durdu`); renderStrips(); return 0; }
     let v=gap<=gap0?0:Math.sqrt(2*1.0*(gap-gap0))/KT;
     if(bMoving&&rel<60&&gap<gap0*2) v=Math.min(Math.max(v,0),Math.max(b.ias,gap>gap0?3:0));
-    if(lim==null||v<lim){ lim=v; msg=v<0.5?`${b.cs} önde: bekliyor`:null; } }
-  // crossing / merging routes: one goes first (Give Way order if given, otherwise the one nearer the conflict point)
-  for(const b of TR){ if(b===a||!b.path||b.air||b.mode==='crash'||b.mode==='push'&&false) continue;
-    const bMoving=b.ias>0.3||b.path.s<1; if(!bMoving&&!(b.gw!=null&&a.gw!=null)) continue;
+    if(lim==null||v<lim){ lim=v; msg=v<0.5?`${csT(b)} önde: bekliyor`:null; wf=v<0.5?b.id:null; } }
+  // crossing / merging routes: one goes first (see gwFirst). The one that yields stops ~12 m before the crossing.
+  a.gwWait=null;
+  for(const b of TR){ if(b===a||!b.path||b.air||b.mode==='crash'||b.frozen||b.mode==='hold-taxi'||b.blocked) continue;
     const bp=aheadPts(b.path,500,6); let best=null; const thr=0.5*(span(a)+span(b))/2+12;
     for(const [q,d,h] of ahead){ if(d<2) continue; for(const [r,db,hb] of bp){ if(dist(q,r)<thr){ best={d,db,h,hb}; break; } } if(best) break; }
     if(!best) continue;
     const hA=pathPos(P,Math.min(P.cum.at(-1),P.s+best.d+30))[1], hB=pathPos(b.path,Math.min(b.path.cum.at(-1),b.path.s+best.db+30))[1];
     const rel=Math.abs(norm180(hB-hA)); if(rel>120) continue;           // nose to nose: handled above
     if(rel<35&&best.db<2&&best.d>2) continue;                                       // b already on my line ahead: plain following
-    let iFirst; if(a.gw!=null&&b.gw!=null) iFirst=a.gw<b.gw; else if(Math.abs(best.d-best.db)>6) iFirst=best.d<best.db; else iFirst=a.id<b.id;
-    if(iFirst) continue;
-    if(best.d-len(a)/2<90){ lim=0; msg=(a.gw!=null&&b.gw!=null)?`Give way: ${b.cs} (sıra ${b.gw}) geçene kadar bekliyor`:`${b.cs} geçene kadar bekliyor`; break; } }
+    if(gwFirst(a,b,best)===a) continue;
+    // b goes first, but wait only while it is really coming: moving, about to start, or itself queued behind someone (chain 3 → 2 → 1)
+    const bActive=b.ias>0.3||b.path.s<1||(b.gwWait&&!gwLoop(b,a));
+    if(!bActive) continue;
+    const room=best.d-12;
+    if(room<150){ const v=room<=0.5?0:Math.sqrt(2*1.0*room)/KT; if(lim==null||v<lim) lim=v;
+      if(v<3){ a.gwWait=b.id; wf=b.id; msg=(a.gw!=null&&b.gw!=null)?`Give way: ${csT(b)} (sıra ${b.gw}) geçene kadar bekliyor`:b.gw!=null?`Give way: ${csT(b)} (sıra ${b.gw}) önce geçiyor, bekliyor`:`${csT(b)} geçene kadar bekliyor`; break; } } }
+  a.waitFor=wf;
   if(msg&&a.waitMsg!==msg){ a.waitMsg=msg; a.status=msg; renderStrips(); renderFMS(); } else if(!msg&&a.waitMsg){ a.waitMsg=null; a.status=a.prevTaxiStatus||a.status; renderStrips(); renderFMS(); }
   return lim; }
 // type-specific 180° turn radius (nose-wheel steering), limited by the runway width
@@ -1277,7 +1312,7 @@ function openLuBehind(a,id,hn,hd){
   const draw=()=>{ const L=cand();
     $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">Pist yönü ve arkasından girilecek trafiği seç. Uçak holding point\'te bekler; o trafik giriş noktasını geçince (inen uçak) ya da havalanınca (kalkan uçak) kendisi piste girer ve bekler.</div>'+
       '<div style="display:flex;gap:6px;margin-bottom:8px">'+DATA.runways.find(r=>r.id===id).ends.map(E=>`<button class="btn ${E===a._lub.E?'pri':''}" data-le="${E}">RWY ${E}</button>`).join('')+'</div>'+
-      (L.length?L.map(b=>`<button class="btn ${a._lub.x===b.id?'pri':''}" data-lx="${b.id}" style="display:block;width:100%;text-align:left;margin-bottom:4px"><b>${b.cs}</b> ${b.type} · ${b.air?(b.ga?'pas geçiyor':'havada'+(b.nav==='app'||b.nav==='straight'||(b.nav==='circuit')?' (yaklaşmada '+((b.app&&b.app.end)||(b.si&&b.si.end)||(b.cir&&b.cir.end)||'')+')':'')):b.mode==='tkof'?'kalkış koşusunda':b.mode==='lined'?'pistte, kalkış bekliyor':b.mode==='rollout'?'iniş koşusunda':'pistte'}</button>`).join(''):'<div class="hint">Havada ya da pistte başka uçak yok.</div>');
+      (L.length?L.map(b=>`<button class="btn ${a._lub.x===b.id?'pri':''}" data-lx="${b.id}" style="display:block;width:100%;text-align:left;margin-bottom:4px"><b>${csT(b)}</b> · ${b.air?(b.ga?'pas geçiyor':'havada'+(b.nav==='app'||b.nav==='straight'||(b.nav==='circuit')?' (yaklaşmada '+((b.app&&b.app.end)||(b.si&&b.si.end)||(b.cir&&b.cir.end)||'')+')':'')):b.mode==='tkof'?'kalkış koşusunda':b.mode==='lined'?'pistte, kalkış bekliyor':b.mode==='rollout'?'iniş koşusunda':'pistte'}</button>`).join(''):'<div class="hint">Havada ya da pistte başka uçak yok.</div>');
     document.querySelectorAll('[data-le]').forEach(b=>b.onclick=()=>{ a._lub.E=b.dataset.le; draw(); });
     document.querySelectorAll('[data-lx]').forEach(b=>b.onclick=()=>{ a._lub.x=b.dataset.lx; draw(); }); };
   a._lub.id=id; a._lub.hn=hn; a._lub.hd=hd; $('acmT').textContent='Line-Up Behind: '+a.cs; draw(); $('acmErr').textContent=''; $('dlgAcm').hidden=false; }
@@ -1308,18 +1343,48 @@ function crossText(a,sel){ if(!sel.length) return '';
   const ph=sel.map(physOf), pend=(a.path&&a.path.gates||[]).filter(g=>!g.ok).map(g=>g.rwy), rest=pend.filter(id=>!ph.includes(id));
   return sel.map(e=>'Cross RWY '+e).join(', ')+(rest.length?', hold short of RWY '+rwLabel(rest[0]):', then continue taxi'); }
 const xLbl=(a,id)=>(a.clr&&a.clr.lbl&&a.clr.lbl[id])||rwLabel(id);
-function openGiveWay(){
-  const g=TR.filter(x=>!x.air&&x.mode!=='crash'); if(g.length<2){ toast('Give Way için yerde en az iki uçak/araç olmalı.'); return; }
+// Give Way list: only ground traffic that matters. Parked aircraft without a route are left out; by default the list shows
+// traffic whose routes cross or merge (with whom), anything already numbered and the selected one. "Tümü" shows every moving one.
+function gwConflicts(L){ const out=new Map(L.map(x=>[x.id,[]])), pts=new Map();
+  for(const x of L) if(x.path) pts.set(x.id,aheadPts(x.path,700,8));
+  for(let i=0;i<L.length;i++) for(let k=i+1;k<L.length;k++){ const a=L[i], b=L[k], pa=pts.get(a.id), pb=pts.get(b.id); if(!pa||!pb) continue;
+    const thr=0.5*(span(a)+span(b))/2+12; let hit=false;
+    for(const [q] of pa){ for(const [r] of pb) if(dist(q,r)<thr){ hit=true; break; } if(hit) break; }
+    if(!hit&&dist(a.pos,b.pos)<120) hit=true;
+    if(hit){ out.get(a.id).push(b); out.get(b.id).push(a); } }
+  return out; }
+let GWALL=false, GWDRAFT={};
+function openGiveWay(keep){
+  if(!keep){ GWDRAFT={}; for(const x of TR) if(x.gw!=null) GWDRAFT[x.id]=String(x.gw); }
+  const act=TR.filter(x=>!x.air&&x.mode!=='crash'&&!(x.mode==='parked'&&!x.path&&!x.tug));
+  if(act.length<2){ toast('Give Way için yerde hareket eden en az iki uçak/araç olmalı (park hâlindekiler listeye girmez).'); return; }
+  const C=gwConflicts(act);
+  let rel=act.filter(x=>C.get(x.id).length||GWDRAFT[x.id]||x===SEL);
+  if(rel.length<2) rel=act;
+  const L=GWALL?act:rel;
+  const sel=SEL&&L.includes(SEL)?SEL:null;
+  L.sort((p,q)=>(GWDRAFT[p.id]?+GWDRAFT[p.id]:99)-(GWDRAFT[q.id]?+GWDRAFT[q.id]:99)||(sel?dist(p.pos,sel.pos)-dist(q.pos,sel.pos):0)||p.cs.localeCompare(q.cs));
   acmKind='gw'; $('acmT').textContent='Give Way: öncelik sırası';
-  $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">Sırası küçük olan önce geçer. Boş bırakılan katılmaz. Örnek: TC-AMA 1, TC-ABC 2 ise TC-ABC, TC-AMA geçene kadar bekler.</div>'+
-    g.map(x=>`<label style="display:grid;grid-template-columns:1fr 70px;align-items:center;gap:8px">${x.cs} <small>${x.status||''}</small><input data-gw="${x.id}" type="number" min="1" max="20" value="${x.gw??''}"></label>`).join('');
+  $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">1 önce geçer, sonra 2, sonra 3. İsme tıklarsan sıradaki numara yazılır. Numara verilmeyenler numaralıların arkasında kendiliğinden sıraya girer: kavşağa önce gelen önce geçer, kimse kilitlenmez.</div>'+
+    `<div style="display:flex;gap:6px;margin-bottom:6px"><button class="btn ${GWALL?'':'pri'}" data-gwf="0">İlgili (${rel.length})</button><button class="btn ${GWALL?'pri':''}" data-gwf="1">Tümü (${act.length})</button><button class="btn" data-gwc="1" style="margin-left:auto">Temizle</button></div>`+
+    '<div style="max-height:46vh;overflow:auto;display:grid;gap:4px">'+
+    L.map(x=>{ const cf=C.get(x.id); return `<div style="display:grid;grid-template-columns:1fr 64px;align-items:center;gap:8px;padding:3px 4px;border-radius:6px;${x===SEL?'background:rgba(255,255,255,.07)':''}">
+      <div data-gwn="${x.id}" style="cursor:pointer;line-height:1.25"><b>${csT(x)}</b><br><small style="opacity:.75">${x.status||''}${cf.length?` · <span style="color:#fbbf24">kesişiyor: ${cf.slice(0,3).map(csT).join(', ')}</span>`:''}</small></div>
+      <input data-gw="${x.id}" type="number" min="1" max="20" value="${GWDRAFT[x.id]??''}"></div>`; }).join('')+'</div>';
+  const save=()=>document.querySelectorAll('[data-gw]').forEach(i=>{ const v=i.value.trim(); if(v) GWDRAFT[i.dataset.gw]=v; else delete GWDRAFT[i.dataset.gw]; });
+  document.querySelectorAll('[data-gw]').forEach(i=>i.oninput=save);
+  document.querySelectorAll('[data-gwf]').forEach(b=>b.onclick=()=>{ save(); GWALL=b.dataset.gwf==='1'; openGiveWay(true); });
+  document.querySelectorAll('[data-gwc]').forEach(b=>b.onclick=()=>{ GWDRAFT={}; openGiveWay(true); });
+  document.querySelectorAll('[data-gwn]').forEach(d=>d.onclick=()=>{ save(); const id=d.dataset.gwn;
+    if(GWDRAFT[id]){ delete GWDRAFT[id]; } else { const used=new Set(Object.values(GWDRAFT).map(Number)); let n=1; while(used.has(n)) n++; GWDRAFT[id]=String(n); }
+    openGiveWay(true); });
   $('acmErr').textContent=''; $('dlgAcm').hidden=false; }
 // airborne sequencing: number N follows number N-1 to the same runway (speed control on approach, base held until the one ahead has turned base)
 function openSeq(){
   const g=TR.filter(x=>x.kind==='ac'&&x.air&&x.mode!=='crash'); if(g.length<2){ toast('Havada sıralama için en az iki uçak havada olmalı.'); return; }
   acmKind='seq'; $('acmT').textContent='Havada sıralama (follow traffic)';
   $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">1 önce iner. 2 numara 1\'i takip eder: aynı piste giderken araya mesafe koyar (hızını düşürür), downwind\'da öndeki base\'e dönmeden base\'e dönmez. Boş bırakılan katılmaz.</div>'+
-    g.map(x=>`<label style="display:grid;grid-template-columns:1fr 70px;align-items:center;gap:8px">${x.cs} <small>${x.status||''}</small><input data-seq="${x.id}" type="number" min="1" max="20" value="${x.seq??''}"></label>`).join('');
+    g.map(x=>`<label style="display:grid;grid-template-columns:1fr 70px;align-items:center;gap:8px"><span><b>${csT(x)}</b> <small>${x.status||''}</small></span><input data-seq="${x.id}" type="number" min="1" max="20" value="${x.seq??''}"></label>`).join('');
   $('acmErr').textContent=''; $('dlgAcm').hidden=false; }
 const seqRwy=a=>a.nav==='circuit'&&a.cir?a.cir.end:a.nav==='app'&&a.app?a.app.end:a.nav==='straight'&&a.si?a.si.end:null;
 const seqAhead=a=>{ if(a.seq==null||a.seq<2) return null; const b=TR.find(x=>x!==a&&x.seq===a.seq-1); return b&&b.air&&b.mode!=='crash'?b:null; };
@@ -1356,6 +1421,7 @@ function simStep(dtG,dtA){ if(dtA==null) dtA=dtG;
     else if(a.air) stepAir(a,dt);
   }
   for(const a of TR) if(a.kind==='ac'){ if(!a.perf.gear) a.gearDown=true; const t=a.gearDown?1:0; a.gearK=a.gearK==null?t:a.gearK+clamp(t-a.gearK,-dtA/6,dtA/6); }
+  GWT+=dtG; if(GWPAIR.size>50) for(const [k,c] of GWPAIR) if(GWT-c.t>10) GWPAIR.delete(k);
   luBehindTick(); checkCollisions();
 }
 const SIMK=2; // ×1 = 2 iç adım: uçaklar 2× ölçekte çizildiği için gerçek hız böyle doğru görünüyor (Ömer)
@@ -1558,7 +1624,7 @@ function renderStrips(){
     return `<div class="strip ${c} ${a===SEL?'sel':''} ${a.frozen?'frozen':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
       <span class="cs">${a.cs}</span><span class="r">${a.kind==='veh'?a.type:a.type+' '+a.rules}</span>
       <span class="m">${a.kind==='veh'?'':`${a.adep||'----'}→${a.ades||'----'} ${a.rwy}`}</span><span class="r">${a.kind==='veh'?'':a.ssr}</span>
-      <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}</span></div>
+      <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}${a.gw!=null&&!a.air?` · <b style="color:#fbbf24">GW ${a.gw}</b>`:''}</span></div>
       <button class="frz" data-frz="${a.id}" title="${a.frozen?'Devam ettir':'Bu uçağı durdur'}">${a.frozen?'<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>':'<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/></svg>'}</button><div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
   el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'');
   el.querySelectorAll('.strip').forEach(s=>s.onclick=()=>select(TR.find(a=>a.id===s.dataset.id)));
@@ -1785,10 +1851,13 @@ $('acmGo').onclick=()=>{ if(acmKind==='lineup'){ $('acmErr').textContent='Bir pi
     a.status=`Behind ${b?b.cs:''}, line-up ${L.E} and wait · bekliyor`; $('dlgAcm').hidden=true; toast(`${a.cs}: behind ${b?b.cs:''}, line up RWY ${L.E} and wait`); renderStrips(); renderFMS(); return; }
   if(acmKind==='cross'){ const a=SEL; if(!a||!a._crossSel||!a._crossSel.length){ $('acmErr').textContent='Pist seçilmedi: Cross Runway reddedildi. Geçilecek pist(ler)i sırayla seç.'; return; }
     a.clr.cross=a._crossSel.map(physOf); a.clr.lbl={}; a._crossSel.forEach(e=>a.clr.lbl[physOf(e)]=e); a.status=crossText(a,a._crossSel); a.prevTaxiStatus=a.status; a.blocked=null; $('dlgAcm').hidden=true; toast(a.cs+': '+a.status); renderStrips(); renderFMS(); return; }
-  if(acmKind==='gw'){ const seen={}; let bad='';
-    document.querySelectorAll('[data-gw]').forEach(i=>{ const n=i.value.trim(); if(n&&(!/^\d+$/.test(n)||seen[n])) bad='Her sıra numarası bir kez ve tam sayı olmalı.'; if(n) seen[n]=1; }); if(bad){ $('acmErr').textContent=bad; return; }
-    document.querySelectorAll('[data-gw]').forEach(i=>{ const x=TR.find(t=>t.id===i.dataset.gw); if(!x) return; const n=i.value.trim(); x.gw=n?+n:null; if(n){ x.blocked=null; } });
-    $('dlgAcm').hidden=true; toast('Give Way sırası verildi'); renderStrips(); renderFMS(); return; }
+  if(acmKind==='gw'){ document.querySelectorAll('[data-gw]').forEach(i=>{ const v=i.value.trim(); if(v) GWDRAFT[i.dataset.gw]=v; else delete GWDRAFT[i.dataset.gw]; });
+    const seen={}; let bad='';
+    for(const id in GWDRAFT){ const n=GWDRAFT[id]; if(!/^\d+$/.test(n)||+n<1) bad='Sıra numarası 1 veya daha büyük tam sayı olmalı.'; else if(seen[n]) bad=`${n} numarası iki kez verilmiş: ${csT(seen[n])} ve ${csT(TR.find(t=>t.id===id))}.`; seen[n]=TR.find(t=>t.id===id); }
+    if(bad){ $('acmErr').textContent=bad; return; }
+    for(const x of TR){ const n=GWDRAFT[x.id]; const v=n?+n:null; if(v!==x.gw){ x.gw=v; if(v!=null) x.blocked=null; } }
+    GWPAIR.clear(); const q=TR.filter(x=>x.gw!=null).sort((p,r)=>p.gw-r.gw);
+    $('dlgAcm').hidden=true; toast(q.length?'Give Way: '+q.map(x=>x.gw+'. '+csT(x)).join(' · '):'Give Way sırası temizlendi'); renderStrips(); renderFMS(); return; }
   if(acmKind==='seq'){ const seen={}; let bad='';
     document.querySelectorAll('[data-seq]').forEach(i=>{ const n=i.value.trim(); if(n&&(!/^\d+$/.test(n)||seen[n])) bad='Her sıra numarası bir kez ve tam sayı olmalı.'; if(n) seen[n]=1; }); if(bad){ $('acmErr').textContent=bad; return; }
     document.querySelectorAll('[data-seq]').forEach(i=>{ const x=TR.find(t=>t.id===i.dataset.seq); if(!x) return; const n=i.value.trim(); x.seq=n?+n:null; });
