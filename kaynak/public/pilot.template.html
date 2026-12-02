@@ -430,17 +430,17 @@ function nearestNode(p,filter){ let b=-1,bd=1e9; NODES.forEach(n=>{ if(filter&&!
 // kt: vs stall, vmin min safe IAS (air), vmax max IAS, vtx taxi, v1/vr/v2 (v1:null = not applicable), vapp approach, vref landing,
 // vclb initial climb; fpm: clb / des; acc kt/s on take-off roll; dec kt/s braking; rate °/s turn; ceil ft; gear: retractable?
 const TYPES={
-  C172:{name:'Cessna 172',cat:'V',w:'L',vs:48,vmin:60,vmax:160,vtx:15,v1:null,vr:55,v2:null,vapp:70,vref:62,vclb:75,clb:700,des:700,acc:2.2,dec:3,rate:4,ceil:14000,gear:false},
-  BE40:{name:'Beechcraft 400',cat:'V',w:'L',vs:92,vmin:110,vmax:320,vtx:20,v1:105,vr:110,v2:120,vapp:125,vref:115,vclb:180,clb:3500,des:2500,acc:3.0,dec:3.5,rate:3,ceil:45000,gear:true},
-  GLF4:{name:'Gulfstream IV',cat:'V',w:'M',vs:105,vmin:125,vmax:340,vtx:20,v1:125,vr:130,v2:140,vapp:140,vref:130,vclb:200,clb:3500,des:2500,acc:3.0,dec:3.5,rate:3,ceil:45000,gear:true},
-  GLF5:{name:'Gulfstream V',cat:'V',w:'M',vs:100,vmin:120,vmax:340,vtx:20,v1:120,vr:128,v2:140,vapp:135,vref:125,vclb:200,clb:3500,des:2500,acc:3.0,dec:3.5,rate:3,ceil:51000,gear:true},
-  DH8D:{name:'Dash 8 Q400',cat:'V',w:'M',vs:95,vmin:110,vmax:286,vtx:18,v1:110,vr:115,v2:120,vapp:125,vref:118,vclb:160,clb:2200,des:2000,acc:2.8,dec:3.5,rate:3,ceil:27000,gear:true},
-  B738:{name:'Boeing 737-800',cat:'I',w:'M',vs:115,vmin:130,vmax:340,vtx:20,v1:140,vr:145,v2:152,vapp:150,vref:142,vclb:220,clb:2500,des:2200,acc:3.2,dec:4,rate:3,ceil:41000,gear:true},
-  B763:{name:'Boeing 767',cat:'I',w:'H',vs:118,vmin:135,vmax:360,vtx:20,v1:145,vr:150,v2:158,vapp:150,vref:142,vclb:230,clb:2200,des:2200,acc:3.0,dec:4,rate:3,ceil:43000,gear:true},
-  B744:{name:'Boeing 747',cat:'I',w:'H',vs:125,vmin:140,vmax:365,vtx:20,v1:155,vr:165,v2:175,vapp:160,vref:152,vclb:240,clb:1800,des:2000,acc:2.6,dec:3.5,rate:3,ceil:45000,gear:true},
-  A320:{name:'Airbus A320',cat:'I',w:'M',vs:110,vmin:125,vmax:350,vtx:20,v1:140,vr:143,v2:150,vapp:140,vref:132,vclb:220,clb:2500,des:2200,acc:3.2,dec:4,rate:3,ceil:39000,gear:true},
-  A310:{name:'Airbus A310',cat:'I',w:'H',vs:112,vmin:130,vmax:360,vtx:20,v1:145,vr:150,v2:156,vapp:145,vref:138,vclb:230,clb:2200,des:2200,acc:3.0,dec:4,rate:3,ceil:41000,gear:true},
-  A359:{name:'Airbus A350',cat:'I',w:'H',vs:115,vmin:132,vmax:340,vtx:20,v1:150,vr:155,v2:162,vapp:150,vref:140,vclb:240,clb:2300,des:2200,acc:3.0,dec:4,rate:3,ceil:43000,gear:true} };
+  C172:{name:'Cessna 172',cat:'V',w:'L',vs:48,vmin:60,vmax:160,vtx:15,v1:null,vr:55,v2:null,vapp:70,vref:62,vclb:75,clb:1000,des:700,acc:3.5,dec:3,rate:4,ceil:14000,gear:false},
+  BE40:{name:'Beechcraft 400',cat:'V',w:'L',vs:92,vmin:110,vmax:320,vtx:20,v1:105,vr:110,v2:120,vapp:125,vref:115,vclb:180,clb:4000,des:2500,acc:3.6,dec:3.5,rate:3,ceil:45000,gear:true},
+  GLF4:{name:'Gulfstream IV',cat:'V',w:'M',vs:105,vmin:125,vmax:340,vtx:20,v1:125,vr:130,v2:140,vapp:140,vref:130,vclb:200,clb:4000,des:2500,acc:3.6,dec:3.5,rate:3,ceil:45000,gear:true},
+  GLF5:{name:'Gulfstream V',cat:'V',w:'M',vs:100,vmin:120,vmax:340,vtx:20,v1:120,vr:128,v2:140,vapp:135,vref:125,vclb:200,clb:4000,des:2500,acc:3.6,dec:3.5,rate:3,ceil:51000,gear:true},
+  DH8D:{name:'Dash 8 Q400',cat:'V',w:'M',vs:95,vmin:110,vmax:286,vtx:18,v1:110,vr:115,v2:120,vapp:125,vref:118,vclb:160,clb:3000,des:2000,acc:3.4,dec:3.5,rate:3,ceil:27000,gear:true},
+  B738:{name:'Boeing 737-800',cat:'I',w:'M',vs:115,vmin:130,vmax:340,vtx:20,v1:140,vr:145,v2:152,vapp:150,vref:142,vclb:220,clb:3000,des:2200,acc:3.8,dec:4,rate:3,ceil:41000,gear:true},
+  B763:{name:'Boeing 767',cat:'I',w:'H',vs:118,vmin:135,vmax:360,vtx:20,v1:145,vr:150,v2:158,vapp:150,vref:142,vclb:230,clb:2800,des:2200,acc:3.5,dec:4,rate:3,ceil:43000,gear:true},
+  B744:{name:'Boeing 747',cat:'I',w:'H',vs:125,vmin:140,vmax:365,vtx:20,v1:155,vr:165,v2:175,vapp:160,vref:152,vclb:240,clb:2300,des:2000,acc:3.1,dec:3.5,rate:3,ceil:45000,gear:true},
+  A320:{name:'Airbus A320',cat:'I',w:'M',vs:110,vmin:125,vmax:350,vtx:20,v1:140,vr:143,v2:150,vapp:140,vref:132,vclb:220,clb:3000,des:2200,acc:3.8,dec:4,rate:3,ceil:39000,gear:true},
+  A310:{name:'Airbus A310',cat:'I',w:'H',vs:112,vmin:130,vmax:360,vtx:20,v1:145,vr:150,v2:156,vapp:145,vref:138,vclb:230,clb:2800,des:2200,acc:3.5,dec:4,rate:3,ceil:41000,gear:true},
+  A359:{name:'Airbus A350',cat:'I',w:'H',vs:115,vmin:132,vmax:340,vtx:20,v1:150,vr:155,v2:162,vapp:150,vref:140,vclb:240,clb:3000,des:2200,acc:3.6,dec:4,rate:3,ceil:43000,gear:true} };
 const DIM={C172:[11,8.3],BE40:[13.3,14.8],GLF4:[23.7,26.9],GLF5:[28.5,29.4],DH8D:[28.4,32.8],BE50:[14.2,15.6],B738:[35.8,39.5],B763:[47.6,54.9],B744:[64.4,70.7],A320:[35.8,37.6],A310:[43.9,46.7],A359:[64.8,66.8]};
 // nose / main gear distance from the nose tip (m), same as the 3D models
 const GEARP={C172:[0.9,3.3],BE40:[2.2,7.5],GLF4:[3.0,13.3],GLF5:[3.1,14.6],DH8D:[2.6,14.8],B738:[4.0,21.2],B763:[5.0,29.0],B744:[6.0,37.0],A320:[5.1,19.5],A310:[4.8,24.0],A359:[6.0,35.0]};
@@ -458,6 +458,11 @@ const OLDTYPE={BE50:'BE40',A321:'A320',B739:'B738',A333:'A359',B77W:'B744',AT72:
 function speedError(a,n){ const t=a.perf; if(!a.air) return 'Yerdeki uçağa IAS verilmez; taksi hızı otomatik.';
   if(n<t.vmin) return `${t.name} için en düşük güvenli hız ${t.vmin} kt (stall ${t.vs} kt). ${Math.round(n)} kt kabul edilmez.`;
   if(n>t.vmax) return `${t.name} için en yüksek hız ${t.vmax} kt. ${Math.round(n)} kt kabul edilmez.`; return ''; }
+// instructor-assigned IAS (Omar 2026-12-02): it sticks through orbit, pattern, straight-in and approach.
+// The aircraft drops it only to land: when it turns base in the circuit, inside 4 NM on final, or on go-around / touch-down.
+function assignSpd(a,n){ a.tgt.spd=n; a.spdSet=n; a.status='Hız '+Math.round(n)+' kt'; }
+const autoSpd=(a,x)=>{ a.tgt.spd=a.spdSet!=null?a.spdSet:x; };
+const spdNote=a=>a&&a.kind==='ac'&&a.air?`<div class="hint" style="color:#ff5a5a;font-weight:700;border-left:3px solid #ff3b3b;padding-left:6px">${a.perf.name}: en düşük hız ${a.perf.vmin} kt (stall ${a.perf.vs} kt) · en yüksek ${a.perf.vmax} kt</div>`:'';
 const VEHTYPES=['Fire truck','Police','Ambulance','Follow-me','Passenger bus','Catering truck'];
 const VEHNAME={'Fire truck':'İtfaiye','Police':'Polis','Ambulance':'Ambulans','Follow-me':'Follow-Me','Passenger bus':'Yolcu otobüsü','Catering truck':'Catering'};
 const AIRLINES=['THY','PGT','TKJ','AJA','SXS','CAI','KKK','—'];
@@ -636,18 +641,18 @@ function windAt(){ return WX.cur; }
 function stepAir(a,dt){
   nav(a,dt); if(a.seq!=null) seqStep(a);
   // heading
-  const d=norm180(a.tgt.hdg-a.hdg), rate=turnRate(a);   // orbit: ~35° bank, tight circle
+  const d=norm180(a.tgt.hdg-a.hdg), rate=turnRate(a);   // orbit: standard rate (3°/s)
   let turn=a.forceTurn? a.forceTurn*rate : clamp(d,-rate,rate)/1;
   turn=clamp(turn,-rate,rate); a.turn=(a.turn||0)+clamp(turn-(a.turn||0),-rate*0.7*dt,rate*0.7*dt);   // bank in/out smoothly (~1.5 s)
   a.hdg=norm360(a.hdg+a.turn*dt);
   // altitude
   if(a.glide!=null){ const want=a.glide; const need=(want-a.alt)/dt*60; a.vs=clamp(need,-2500,a.vs>0?0:0); if(a.alt<want) a.vs=0; }
-  else { const da=a.tgt.alt-a.alt; let want=clamp(da*4,-(a.perf.des||1800),a.perf.clb); if(Math.abs(da)<5) want=0; a.vs+=clamp(want-a.vs,-900*dt,700*dt); }
+  else { const da=a.tgt.alt-a.alt; let want=clamp(da*8,-(a.perf.des||1800),a.perf.clb); if(Math.abs(da)<5) want=0; a.vs+=clamp(want-a.vs,-900*dt,700*dt); }
   a.alt+=a.vs/60*dt;
   { const fpa=Math.atan2(a.vs/60*0.3048,Math.max(30,a.gs||a.ias)*KT)*57.3, fl=a.nav==='app'&&a.app&&a.app.est&&a.ldg&&(a.alt-(RW[a.app.end].elev||ELEV))*0.3048<18, want=fl?(a.perf.w==='L'?6:5.5):clamp(fpa+(a.ias<a.perf.vapp+15?5:2),-6,18); a.pitch=(a.pitch||0)+clamp(want-(a.pitch||0),-2.5*dt,(fl?3:2.5)*dt); }   // flare below ~60 ft: nose up so the main gear touches first
   if(a.gearUp&&a.gearDown&&a.vs>100&&a.alt>ELEV+50){ a.gearDown=false; a.gearUp=false; a.status='Pozitif tırmanış, gear up'; renderStrips(); renderFMS(); }
   // speed
-  a.ias+=clamp(a.tgt.spd-a.ias,-1.2*dt,1.5*dt);
+  a.ias+=clamp(a.tgt.spd-a.ias,-(a.perf.w==='L'?2:1.5)*dt,1.5*dt);
   const tas=a.ias*(1+0.02*(a.alt/1000)), w=windAt(), wv=hv(w.dir+180), v=hv(a.hdg);
   const gs=Math.max(40,tas-w.spd*Math.cos((w.dir-a.hdg)*D2R));   // heading is flown as track (no sideways drift)
   a.pos=[a.pos[0]+v[0]*gs*KT*dt, a.pos[1]+v[1]*gs*KT*dt]; a.gs=gs;
@@ -658,8 +663,8 @@ function nav(a,dt){
   a.glide=null; a.forceTurn=0;
   switch(a.nav){
     case 'hdg': break;
-    case 'orbit': { a.forceTurn=a.orbit.dir; a.tgt.spd=Math.min(a.orbit.spd0??(a.orbit.spd0=a.tgt.spd),a.perf.vapp+20); a.orbit.left-=Math.abs(a.turn||3)*dt; a.tgt.hdg=norm360(a.hdg+a.orbit.dir*90);
-      if(a.orbit.left<=0){ a.tgt.spd=a.orbit.spd0??a.tgt.spd; if(a.orbit.cir){ a.nav='circuit'; a.cir=a.orbit.cir; if(a.cir.leg==='downwind'||(a.cir.leg==='entry'&&a.cir.e&&a.cir.e.ph==='turn')){ a.cir.leg='join'; a.cir.e=null; } a.status='Orbit tamam · Downwind '+a.cir.end+' devam'; } else { a.nav='hdg'; a.tgt.hdg=a.orbit.h0; a.status='Orbit tamam'; } renderStrips(); renderFMS(); } break; }
+    case 'orbit': { const O=a.orbit; a.forceTurn=O.dir; if(a.spdSet!=null) a.tgt.spd=a.spdSet; O.left-=Math.abs(a.turn||0)*dt; a.tgt.hdg=norm360(a.hdg+O.dir*90);
+      if(O.left<=0){ endOrbit(a); renderStrips(); renderFMS(); } break; }
     case 'hold': { const H=a.hold; H.t+=dt;
       if(H.ph===0){ a.forceTurn=1; a.tgt.hdg=norm360(a.hdg+90); if(Math.abs(norm180(a.hdg-(H.inb+180)))<4){H.ph=1;H.t=0;} }
       else if(H.ph===1){ a.tgt.hdg=norm360(H.inb+180); if(H.t>60){H.ph=2;} }
@@ -679,14 +684,14 @@ function approach(a,dt){
   const {R,along,xt}=rwyFrame(a,a.app.end);
   const hd=Math.abs(norm180(a.hdg-R.qfu));
   if(!a.app.est){
-    a.tgt.spd=Math.min(a.tgt.spd,a.perf.w==='L'?90:190);
+    if(a.spdSet==null) a.tgt.spd=Math.min(a.tgt.spd,a.perf.w==='L'?90:190); else a.tgt.spd=a.spdSet;
     if(a.app.ph==='pos'){ const P=[R.thr[0]-R.u[0]*a.app.fd,R.thr[1]-R.u[1]*a.app.fd]; if(steerTo(a,P)<1500) a.app.ph='turn'; return; }
     if(a.app.ph==='turn'&&a.app.sharp){ a.tgt.hdg=a.app.bH; a.forceTurn=a.app.dir; if(Math.abs(norm180(a.hdg-a.app.bH))<12){ a.app.ph='int'; a.forceTurn=0; } }   // short approach: first turn straight at the runway
     if(a.app.ph==='turn'&&!a.app.sharp){ a.tgt.hdg=R.qfu; a.forceTurn=a.app.dir||Math.sign(norm180(R.qfu-a.hdg))||1; if(hd<60) a.app.ph='int'; else return; }
     if(along<2.5*NM && !a.app.visual){ a.app.ph='pos'; a.app.fd=12*NM; return; }
     if(a.app.sharp){   // short approach from abeam: descend while turning in, touch down where it can line up
       const vv=(a.gs||a.ias)*KT, roll=vv*vv/(2*a.perf.dec*KT*2.5)+50, td=Math.max(a.tdz||300,-along+Math.max(300,6*vv));   // firm braking after a short approach
-      a.tgt.alt=R.elev+clamp((along+td)/NM*350+Math.abs(xt)/NM*250,150,1000); a.tgt.spd=a.perf.vapp+5;
+      a.tgt.alt=R.elev+clamp((along+td)/NM*350+Math.abs(xt)/NM*250,150,1000); a.spdSet=null; a.tgt.spd=a.perf.vapp+5;
       if(a.app.ph==='turn') return;
       if(td>R.len-roll){ const t0=a.tdz; joinPattern(a,a.app.end,xt>0?'R':'L',{short:true,ldg:true}); a.tdz=t0;   // too far down the runway to stop: tight circuit instead
         a.status='Short approach '+a.cir.end+' · pist yetmez, kısa patern'; toast(`${a.cs}: pistin kalanı yetmiyor, kısa paternle dönüyor`); renderStrips(); renderFMS(); return; }
@@ -703,7 +708,7 @@ function approach(a,dt){
     a.tgt.hdg=a.app.short?norm360(R.qfu-clamp(Math.atan2(xp,clamp((along+tdz)*0.15,40,400))/D2R,-50,50)):norm360(R.qfu-clamp(xt/25,-15,15));
     const gp=R.elev+Math.max(0,along+tdz)/NM*318;
     if(a.alt>gp-30) a.glide=gp;
-    a.tgt.spd=along>8*NM?Math.min(a.tgt.spd,210):along>5*NM?180:along>3*NM?a.perf.vapp+15:along>0.3*NM?a.perf.vapp:a.perf.vref;
+    if(a.spdSet!=null&&along>4*NM) a.tgt.spd=a.spdSet; else { a.spdSet=null; a.tgt.spd=along>8*NM?Math.min(a.tgt.spd,210):along>5*NM?180:along>3*NM?a.perf.vapp+15:along>0.3*NM?a.perf.vapp:a.perf.vref; }   // assigned speed until 4 NM
     if(!a.ldg&&along<=DECISION){ goAround(a,'iniş izni yok, karar noktası'); return; }
     if(along<1.5*NM&&!(a.app.short&&Math.abs(xt)>6)) a.tgt.hdg=norm360(R.qfu-clamp(xt/4,-10,10));
     if(a.app.short&&Math.abs(xt)<15&&along<0.4*NM){ const m=Math.min(Math.abs(xt),3*dt), sg=Math.sign(xt); a.pos=[a.pos[0]-R.u[1]*sg*m,a.pos[1]+R.u[0]*sg*m]; }   // short final: small sidestep onto the centreline   // short final: tighten onto the centreline
@@ -714,9 +719,9 @@ function approach(a,dt){
 }
 // ---------- traffic pattern (APP-01..04) ----------
 // size by weight class: width W, base point B before the threshold, crosswind C past the far end, height h ft AGL
-function patDims(p){ const w=p&&p.w||p, D=w==='L'?{W:1.0*NM,B:1.2*NM,C:0.8*NM,h:1000}:w==='M'?{W:1.5*NM,B:2.0*NM,C:1.0*NM,h:1500}:{W:2.0*NM,B:2.5*NM,C:1.2*NM,h:1500};
+function patDims(p){ const w=p&&p.w||p, D=w==='L'?{W:1.3*NM,B:1.5*NM,C:0.8*NM,h:1000}:w==='M'?{W:1.8*NM,B:2.3*NM,C:1.0*NM,h:1500}:{W:2.2*NM,B:2.8*NM,C:1.2*NM,h:1500};   // Omar 2026-12-02: wider, room for a real base leg
   // wide enough for this type's base and final turns at circuit speed (a fast jet in a light-aircraft circuit overshot the final)
-  if(p&&p.w){ const TL0=(p.w==='L'?p.vapp+20:Math.min(170,p.vapp+30))*KT/((p.rate||3)*D2R); D.W=Math.max(D.W,2.4*TL0); D.B=Math.max(D.B,2.0*TL0); } return D; }
+  if(p&&p.w){ const TL0=(p.w==='L'?p.vapp+20:Math.min(170,p.vapp+30))*KT/((p.rate||3)*D2R); D.W=Math.max(D.W,2.4*TL0); D.B=Math.max(D.B,2.6*TL0); } return D; }
 const patSide=(E,hand)=>{ const u=RW[E].u; return hand==='L'?[-u[1],u[0]]:[u[1],-u[0]]; };
 const patSpd=a=>a.perf.w==='L'?a.perf.vapp+20:Math.min(170,a.perf.vapp+30);   // visual circuit speed (jets ~160-170 kt)
 function patP(E,hand,al,off){ const R=RW[E], sd=patSide(E,hand); return [R.thr[0]+R.u[0]*al+sd[0]*off,R.thr[1]+R.u[1]*al+sd[1]*off]; }
@@ -729,9 +734,9 @@ function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,a
   const [a0,a1]=ctrSpan(E,hand,D.W);
   return { dep:[P(0,0),P(a1,0)], cw:[P(a1,0),P(a1,D.W)], dw:[P(a1,D.W),P(a0,D.W)], base:[P(a0,D.W),P(a0,0)], fin:[P(a0,0),P(0,0)] }; }
 function flyLine(a,P0,h){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1]; a.tgt.hdg=norm360(h-clamp(e*0.04,-35,35)); return e; }
-// orbit: ~35° bank, tight circle. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
-const isShort=a=>(a.nav==='circuit'&&a.cir&&a.cir.short)||(a.nav==='app'&&a.app&&a.app.short);
-function turnRate(a){ const r=a.perf.rate||3; return a.nav==="orbit"?clamp(1123/Math.max(60,a.ias),r,9):isShort(a)?clamp(930/Math.max(60,a.ias),r,7):r; }
+// orbit (Omar 2026-12-02): standard rate, 360° in 2 minutes, so ATC can follow it. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
+const isShort=a=>(a.nav==='circuit'&&a.cir&&(a.cir.short||(a.cir.steep&&a.cir.leg==='finalturn')))||(a.nav==='app'&&a.app&&(a.app.short||(a.app.steep&&!a.app.est)));
+function turnRate(a){ const r=a.perf.rate||3; return a.nav==="orbit"?3:isShort(a)?clamp(930/Math.max(60,a.ias),r,7):r; }
 const turnLead=a=>{ const v=(a.gs||a.ias)*KT, w=turnRate(a)*D2R; return v/w; };
 // fly toward a straight line through P0 with heading h, cutting in at most maxCut degrees and easing onto it (no overshoot)
 function interceptLine(a,P0,h,maxCut){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1], k=maxCut/Math.max(300,1.4*turnLead(a));
@@ -740,7 +745,7 @@ function cirDims(a,C){ const D={...patDims(a.perf)}; if(C.short){ const TL=turnL
 // 90° join plan: the point J on the downwind line where the aircraft comes in square to it (abeam midfield at the latest, so
 // there is a long downwind for an orbit / extend before the base turn), and a start point P0 out on the perpendicular
 function entryPlan(a,C,D){ const R=RW[C.end], sd=patSide(C.end,C.hand), TL=turnLead(a), v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], al=v[0]*R.u[0]+v[1]*R.u[1], off=v[0]*sd[0]+v[1]*sd[1];
-  const sp=ctrSpan(C.end,C.hand,D.W), jal=clamp(al,TL,Math.max(TL,sp[1]-0.2*NM)), s=off>=D.W?1:-1, dd=Math.max(1.5*TL,0.6*NM), h90=brg([0,0],[-s*sd[0],-s*sd[1]]);
+  const sp=ctrSpan(C.end,C.hand,D.W), jal=clamp(al,Math.max(TL,0.4*R.len),Math.max(TL,Math.min(sp[1]-0.2*NM,R.len+0.6*NM))), s=off>=D.W?1:-1, dd=Math.max(1.5*TL,0.6*NM), h90=brg([0,0],[-s*sd[0],-s*sd[1]]);
   return {jal,s,dd,h90,ph:Math.abs(al-jal)<0.3*NM?'in':'pos'}; }   // abeam the join point already: straight in at 90°
 function joinPattern(a,E,hand,opt){
   if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki bir uçak seç.'); return; } a.climbLd=false; opt=opt||{};
@@ -754,14 +759,14 @@ function joinPattern(a,E,hand,opt){
   if(C.short){ C.e=null; C.leg=off<D.W-1.1*TL&&rh?'xwind':'join';
     // on the go-around track (before, over or past the runway): sharp crosswind turn right where it is, once it has 300 ft
     if(Math.abs(v[0]*R.u[1]-v[1]*R.u[0])<0.8*NM&&al>-8*NM&&rh) C.leg='upwind'; }
-  a.tgt.spd=patSpd(a); a.status=C.short?`Short approach ${E}`:`${E} ${hand==='L'?'Downwind':'Right-Hand Downwind'} (katılıyor)`; renderStrips(); renderFMS(); }
+  autoSpd(a,patSpd(a)); a.status=C.short?`Short approach ${E}`:`${E} ${hand==='L'?'Downwind':'Right-Hand Downwind'} (katılıyor)`; renderStrips(); renderFMS(); }
 function circuit(a,dt){
   const C=a.cir, R=RW[C.end], D=cirDims(a,C), u=R.u, sd=patSide(C.end,C.hand), cAlt=R.elev+D.h;
   const v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], al=v[0]*u[0]+v[1]*u[1], off=v[0]*sd[0]+v[1]*sd[1];
   const dwH=norm360(R.qfu+180), baseH=norm360(R.qfu+(C.hand==='L'?90:-90)), dir=C.hand==='L'?-1:1, TL=turnLead(a);
   const pre=C.short?'Short approach · ':'';
   const leg=n=>{ C.leg=n; a.status=pre+({upwind:'Upwind',xwind:'Crosswind',join:'Downwind\'e katılıyor',downwind:'Downwind',baseturn:'Base dönüşü',base:'Base leg',finalturn:'Final dönüşü'})[n]+' '+C.end+(n==='downwind'&&C.baseReq&&!C.short?' · turn base':''); renderStrips(); renderFMS(); };
-  a.tgt.alt=cAlt; a.tgt.spd=C.short?Math.min(patSpd(a),a.perf.vapp+20):patSpd(a);
+  a.tgt.alt=cAlt; autoSpd(a,C.short?Math.min(patSpd(a),a.perf.vapp+20):patSpd(a));
   if(C.leg==='upwind'){ interceptLine(a,R.thr,R.qfu,20); if(a.alt>R.elev+300) leg('xwind'); return; }
   if(C.leg==='xwind'){ const xH=norm360(R.qfu+(C.hand==='L'?-90:90)); a.tgt.hdg=xH; if(Math.abs(norm180(a.hdg-xH))>10) a.forceTurn=dir;
     if(off>=D.W-1.1*turnLead(a)) leg('join'); return; }
@@ -773,10 +778,10 @@ function circuit(a,dt){
   if(C.leg==='join'){ interceptLine(a,patP(C.end,C.hand,0,D.W),dwH,45);
     if(Math.abs(off-D.W)<150&&Math.abs(norm180(a.hdg-dwH))<20) leg('downwind');
     else if(C.baseReq&&al<=-D.B+TL&&Math.abs(norm180(a.hdg-dwH))<60) leg('baseturn'); return; }
-  if(C.leg==='downwind'&&C.ext&&!C.baseReq&&al<=ctrSpan(C.end,C.hand,D.W)[0]+1.2*TL){ C.baseReq=true; C.ext=false; a.status=`Downwind ${C.end} · CTR sınırı, base'e dönüyor`; }   // extend ends at the CTR limit
+  if((C.leg==='downwind'||C.leg==='join')&&!C.baseReq&&al<=ctrSpan(C.end,C.hand,D.W)[0]+1.2*TL){ C.baseReq=true; C.ext=false; a.status=`Downwind ${C.end} · CTR sınırı, base'e dönüyor`; }   // extend ends at the CTR limit
   if(C.leg==='downwind'){ interceptLine(a,patP(C.end,C.hand,0,D.W),dwH,30);
     if(C.baseReq&&al<=-D.B+TL) leg('baseturn'); return; }
-  a.tgt.alt=R.elev+clamp(Math.max(0,-al)/NM*318+250,500,D.h-200); a.tgt.spd=a.perf.vapp+10;   // descend on base toward a normal glide path
+  a.tgt.alt=R.elev+clamp(Math.max(0,-al)/NM*318+250,500,D.h-200); a.spdSet=null; a.tgt.spd=a.perf.vapp+10;   // descend on base toward a normal glide path (an assigned speed ends at the base turn)
   if(C.leg==='direct'){ const P=patP(C.end,C.hand,-C.dA,Math.max(2.3*TL,0.45*D.W)), d=steerTo(a,P);   // short approach from the downwind: cut straight in to a short base
     a.status=pre+'Base\'e direkt dönüyor '+C.end; if(d<0.8*TL||al<=-C.dA){ C.baseAl=-C.dA; C.finalReq=true; leg('baseturn'); } return; }
   if(C.leg==='baseturn'){ a.tgt.hdg=baseH; if(Math.abs(norm180(a.hdg-baseH))>60||!C.dA) a.forceTurn=dir;
@@ -784,11 +789,24 @@ function circuit(a,dt){
   if(C.leg==='base'){ interceptLine(a,patP(C.end,C.hand,C.baseAl,0),baseH,20);
     if(C.short&&C.dA&&off<=1.15*TL+(a.gs||a.ias)*KT*1.2){   // short approach: roll straight into a curved final that ends on the centreline
       a.forceTurn=0; a.nav='app'; a.app={end:C.end,est:true,visual:true,ph:'int',fd:0,fromPat:true,short:true}; a.status='Short approach final '+C.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); return; }
-    if(C.finalReq&&off<=1.15*TL+(a.gs||a.ias)*KT*1.2) leg('finalturn'); return; }
+    if(C.finalReq&&off<=1.15*TL+(a.gs||a.ias)*KT*1.2){ if(off<0.9*TL) C.steep=true; leg('finalturn'); } return; }   // Turn Final given late: steeper (~30° bank) turn, so it still lines up
   if(C.leg==='finalturn'){ a.tgt.hdg=R.qfu; a.forceTurn=dir;
-    const hd=Math.abs(norm180(a.hdg-R.qfu)); if(hd<12){ a.forceTurn=0; a.nav='app'; a.app={end:C.end,est:false,visual:true,ph:'int',fd:0,fromPat:true,short:C.short};
+    const hd=Math.abs(norm180(a.hdg-R.qfu)); if(hd<12){ a.forceTurn=0; a.nav='app'; a.app={end:C.end,est:false,visual:true,ph:'int',fd:0,fromPat:true,short:C.short,steep:C.steep};
       a.status=(C.short?'Short approach final ':'Final ')+C.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); } }
 }
+// orbit anywhere (Omar): remember what the aircraft was doing and pick it up again after the 360.
+// In the circuit it turns away from the runway (left-hand circuit: right orbit, right-hand: left orbit), so it never orbits over the runway.
+function startOrbit(a){ const dir=a.nav==='circuit'&&a.cir?(a.cir.hand==='L'?1:-1):1;
+  a.orbit={dir,left:360,st:{nav:a.nav==='orbit'?'hdg':a.nav,cir:a.cir,app:a.app,si:a.si,dct:a.dct,hold:a.hold,hdg:a.tgt.hdg,turnDir:a.turnDir}};
+  a.nav='orbit'; a.status=`Orbit (${dir>0?'sağ':'sol'} 360)`; }
+function endOrbit(a){ const s=a.orbit.st; a.orbit=null; a.forceTurn=0;
+  a.nav=s.nav; a.cir=s.cir; a.app=s.app; a.si=s.si; a.dct=s.dct; a.hold=s.hold; a.tgt.hdg=s.hdg; a.turnDir=s.turnDir;
+  if(a.nav==='circuit'&&a.cir){ const C=a.cir;
+    // back onto the downwind it left (the 90° join is re-planned from where it is now)
+    if(C.leg==='downwind'||C.leg==='join'||(C.leg==='entry'&&C.e&&C.e.ph!=='pos')){ C.leg='join'; C.e=null; }
+    a.status='Orbit tamam · '+(C.leg==='join'?(C.hand==='L'?'Downwind ':'Right-Hand Downwind ')+C.end+' devam':C.leg+' '+C.end+' devam'); }
+  else if(a.nav==='app'&&a.app){ a.status='Orbit tamam · final '+a.app.end+' devam'; }
+  else a.status='Orbit tamam'+(a.nav==='hdg'?' · heading '+pad3(a.tgt.hdg):''); }
 function patCmd(k){ const a=SEL; if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki bir uçak seç.'); return; }
   const C=a.nav==='circuit'?a.cir:null;
   if(k==='extend'){ if(!C||!['entry','join','downwind'].includes(C.leg)){ toast('Extend Downwind: uçak downwind hattında (ya da katılıyor) olmalı.'); return; }
@@ -813,17 +831,17 @@ function straightIn(a,E,dNM){ if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki bir
   a.rwy=E; a.app=null; a.ldg=false; a.nav='straight'; a.si={end:E,ph:'to10',d:dNM||10}; a.status='Straight-in '+E+' · '+(dNM||10)+' NM noktasına'; renderStrips(); renderFMS(); }
 function straight(a,dt){ const S_=a.si, {R,along,xt}=rwyFrame(a,S_.end), hd=Math.abs(norm180(a.hdg-R.qfu));
   const dN=S_.d||10;
-  if(S_.ph==='to10'){ a.tgt.alt=R.elev+Math.max(1600,dN*318); a.tgt.spd=Math.min(a.tgt.spd||210,a.perf.w==='L'?a.perf.vapp+30:210);
+  if(S_.ph==='to10'){ a.tgt.alt=R.elev+Math.max(1600,dN*318); autoSpd(a,Math.min(a.tgt.spd||210,a.perf.w==='L'?a.perf.vapp+30:210));
     if(along>0.8*NM&&along<=4.5*NM&&Math.abs(xt)<400&&hd<30){ S_.ph='to5'; return; }   // already inside 5 NM and aligned: straight to final
     if(along>4.5*NM&&along<dN*NM+0.5*NM&&Math.abs(xt)<400&&hd<30){ S_.ph='to5'; a.status='Straight-in '+S_.end+' · hizalandı, 5 NM noktasına'; renderStrips(); renderFMS(); return; }
     const P10=[R.thr[0]-R.u[0]*dN*NM,R.thr[1]-R.u[1]*dN*NM]; if(steerTo(a,P10)<turnLead(a)+300){ S_.ph='to5'; a.status='Straight-in '+S_.end+' · '+dN+' NM, final'; renderStrips(); renderFMS(); } return; }
-  if(S_.ph==='to5'){ a.tgt.alt=R.elev+1600; a.tgt.spd=a.perf.vapp+20; a.tgt.hdg=norm360(R.qfu-clamp(xt/25,-30,30));
+  if(S_.ph==='to5'){ a.tgt.alt=R.elev+1600; autoSpd(a,a.perf.vapp+20); a.tgt.hdg=norm360(R.qfu-clamp(xt/25,-30,30));
     if(along<=Math.min(5,dN)*NM+50){ a.nav='app'; a.app={end:S_.end,est:true,visual:false,ph:'int',fd:0,si:true}; a.status='Straight-in final '+S_.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); } }
 }
 function alertPilot(msg){ toast(msg,7000); try{ const el=document.getElementById('toast'); el.classList.add('alert'); setTimeout(()=>el.classList.remove('alert'),7000); }catch(e){} }
 function touchdown(a,R){ { const v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1]; a.pos=[R.thr[0]+R.u[0]*s,R.thr[1]+R.u[1]*s]; }   // main wheels on the centreline
-  a.air=false; a.alt=R.elev; a.vs=0; a.tdHold=1.5; a.nav='hdg'; a.mode='rollout'; a.hdg=R.qfu; a.rollEnd=R.end; a.rollS0=-rwyFrame(a,R.end).along; a.status='İndi '+R.end; a.ldg=false; a.ga=false; a.wentAround=false; renderStrips(); renderFMS(); toast(`${a.cs} ${R.end} pistine ${a.tdz||300} m'de indi`); a.tdz=null; }
-function goAround(a,why){ const R=RW[a.app?a.app.end:a.rwy]; a.nav='hdg'; a.tgt.hdg=R?R.qfu:a.hdg; a.tgt.alt=Math.max(a.alt+1000,ELEV+3000); a.tgt.spd=Math.max(a.ias,a.perf.vapp+25); a.app=null; a.ldg=false; a.tdz=null; a.cir=null; a.si=null;
+  a.air=false; a.alt=R.elev; a.vs=0; a.tdHold=1.5; a.spdSet=null; a.nav='hdg'; a.mode='rollout'; a.hdg=R.qfu; a.rollEnd=R.end; a.rollS0=-rwyFrame(a,R.end).along; a.status='İndi '+R.end; a.ldg=false; a.ga=false; a.wentAround=false; renderStrips(); renderFMS(); toast(`${a.cs} ${R.end} pistine ${a.tdz||300} m'de indi`); a.tdz=null; }
+function goAround(a,why){ const R=RW[a.app?a.app.end:a.rwy]; a.nav='hdg'; a.tgt.hdg=R?R.qfu:a.hdg; a.tgt.alt=Math.max(a.alt+1000,ELEV+3000); a.spdSet=null; a.tgt.spd=Math.max(a.ias,a.perf.vapp+25); a.app=null; a.ldg=false; a.tdz=null; a.cir=null; a.si=null;
   a.gearUp=a.perf.gear; a.ga=true; a.wentAround=true; a.climbLd=true; a.status='GO-AROUND'+(why?' ('+why+')':''); renderStrips(); renderFMS(); toast(`GO-AROUND: ${a.cs}${why?' · '+why:''}`); }
 function stepTakeoff(a,dt){
   const R=RW[a.toEnd]; a.ias+=a.perf.acc*dt;
@@ -832,7 +850,7 @@ function stepTakeoff(a,dt){
   const rotTo=a.perf.w==='L'?8:a.perf.w==='M'?8.5:9;
   if(a.ias>=a.perf.vr){ a.pitch=Math.min(rotTo,(a.pitch||0)+(a.perf.w==='L'?3:2.2)*dt); if(a.status.indexOf('Rotate')<0){ a.status='Rotate '+R.end; renderStrips(); } }
   if(a.ias>=a.perf.vr&&a.pitch>=rotTo-1.2){   // nose wheel up first, ~3 s on the main gear, then lift-off
-    a.air=true; a.vs=300; a.mode='air'; a.climbLd=true; a.gearUp=a.perf.gear; a.lineClr=null; a.clr.cross=[]; a.nav='hdg'; a.tgt.hdg=R.qfu; a.tgt.spd=a.perf.w==='L'?80:210;
+    a.air=true; a.vs=300; a.mode='air'; a.climbLd=true; a.gearUp=a.perf.gear; a.lineClr=null; a.clr.cross=[]; a.nav='hdg'; a.tgt.hdg=R.qfu; a.spdSet=null; a.tgt.spd=a.perf.w==='L'?a.perf.vclb:210;
     if(a.tgt.alt<ELEV+1500) a.tgt.alt=ELEV+(a.rules==='V'?1000:5000); a.status='Kalktı '+R.end; renderStrips(); toast(`${a.cs} ${R.end} pistinden kalktı`); }
 }
 function stepStopRun(a,dt){ a.ias=Math.max(0,a.ias-a.perf.dec*dt); const v=hv(a.hdg); a.pos=[a.pos[0]+v[0]*a.ias*KT*dt,a.pos[1]+v[1]*a.ias*KT*dt];
@@ -954,7 +972,7 @@ function cmd(k){
     case 'landing': { if(!a.air){ toast('Uçak havada değil.'); return; }
       if(a.nav!=='app'&&a.nav!=='circuit'&&a.nav!=='straight'){ toast('Önce yaklaşma (APPROACH, görerek ya da VFR tur) ver.'); return; }
       const E=(a.app&&a.app.end)||(a.cir&&a.cir.end)||(a.si&&a.si.end)||a.rwy; setMode({k:'tdz',a,E}); return; }
-    case 'orbit': { if(!a.air){ toast('Uçak havada değil.'); return; } const wasC=a.nav==='circuit'; a.nav='orbit'; a.orbit={dir:1,left:360,h0:a.hdg,cir:wasC&&a.cir&&['entry','join','downwind','upwind','xwind'].includes(a.cir.leg)?a.cir:null}; a.status='Orbit (sağ 360)'; break; }
+    case 'orbit': { if(!a.air){ toast('Uçak havada değil.'); return; } if(a.nav==='orbit'){ toast(a.cs+' zaten orbit yapıyor.'); return; } startOrbit(a); break; }
     case 'extend': { patCmd('extend'); return; }
     case 'straight': { if(!a.air){ toast('Uçak havada değil.'); return; } setMode({k:'si',a}); return; }
     case 'shortapp': { if(!a.air){ toast('Uçak havada değil.'); return; } if(!a.wentAround){ toast('Short Approach sadece pas geçmiş (go-around yapmış) uçak için.'); return; }
@@ -1374,7 +1392,7 @@ function draw(){
     // airborne / zoomed out: radar symbol + leader + label
     const col=sel?'#00e5ff':'#9cff5a'; ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=1.5;
     ctx.strokeRect(q[0]-4,q[1]-4,8,8);
-    const v=hv(a.hdg), sp=(a.gs||a.ias)*KT*60*s; ctx.beginPath(); ctx.moveTo(q[0],q[1]); ctx.lineTo(q[0]+v[0]*sp,q[1]-v[1]*sp); ctx.stroke();
+    const v=hv(a.hdg), sp=14; ctx.beginPath(); ctx.moveTo(q[0],q[1]); ctx.lineTo(q[0]+v[0]*sp,q[1]-v[1]*sp); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(q[0]+5,q[1]-5); ctx.lineTo(q[0]+16,q[1]-16); ctx.stroke();
     ctx.font='bold 11px ui-monospace,Menlo,monospace'; ctx.fillText(a.cs,q[0]+18,q[1]-30);
     ctx.font='11px ui-monospace,Menlo,monospace';
@@ -1638,7 +1656,7 @@ document.querySelectorAll('[data-acm]').forEach(b=>b.onclick=()=>{ const a=SEL; 
   if(acmKind==='del'){ TR.splice(TR.indexOf(a),1); select(null); toast(a.cs+' kaldırıldı'); return; }
   if(a.kind==='veh'&&acmKind!=='cs'&&acmKind!=='spd'){ toast('Yer araçları için sadece callsign ve taksi hızı değişir.'); return; }
   const T={hdg:['Arrange heading',`<label>Heading (°)<input id="m1" type="number" min="1" max="360" value="${pad3(a.tgt?a.tgt.hdg:a.hdg)}"></label><label>Dönüş<select id="m2"><option value="">En kısa</option><option value="L">Sola</option><option value="R">Sağa</option></select></label>`],
-    spd:!a.air?[a.kind==='veh'?'Araç hızı':'Taksi hızı',`<label>${a.kind==='veh'?'Araç hızı':'Taksi hızı'} (kt)<input id="m1" type="number" min="1" max="${TAXIMAX(a)}" value="${Math.round(a.taxiSpd||taxiDef(a))}"></label><div class="hint">Şu an ${Math.round(a.ias)} kt · en fazla ${TAXIMAX(a)} kt. Dönüşlerde ${a.kind==='veh'?'araç':'uçak'} yine yavaşlar.</div>`]:['IAS / TAS',`<label>IAS (kt)<input id="m1" type="number" value="${Math.round(a.tgt?a.tgt.spd:a.ias)}"></label><div class="hint">Şu an IAS ${Math.round(a.ias)} kt · TAS ${Math.round(a.ias*(1+0.02*a.alt/1000))} kt · GS ${Math.round(a.gs||a.ias)} kt</div>`],
+    spd:!a.air?[a.kind==='veh'?'Araç hızı':'Taksi hızı',`<label>${a.kind==='veh'?'Araç hızı':'Taksi hızı'} (kt)<input id="m1" type="number" min="1" max="${TAXIMAX(a)}" value="${Math.round(a.taxiSpd||taxiDef(a))}"></label><div class="hint">Şu an ${Math.round(a.ias)} kt · en fazla ${TAXIMAX(a)} kt. Dönüşlerde ${a.kind==='veh'?'araç':'uçak'} yine yavaşlar.</div>`]:['IAS / TAS',`<label>IAS (kt)<input id="m1" type="number" value="${Math.round(a.tgt?a.tgt.spd:a.ias)}"></label>${spdNote(a)}<div class="hint">Şu an IAS ${Math.round(a.ias)} kt · TAS ${Math.round(a.ias*(1+0.02*a.alt/1000))} kt · GS ${Math.round(a.gs||a.ias)} kt</div>`],
     cs:['Callsign',`<label>Callsign<input id="m1" value="${a.cs}"></label>`],
     alt:['Altitude',`<label>Altitude (ft)<input id="m1" type="number" step="100" value="${Math.round(a.tgt?a.tgt.alt:a.alt)}"></label>`]}[acmKind];
   $('acmT').textContent=T[0]; $('acmBody').innerHTML=T[1]; $('acmErr').textContent=''; $('dlgAcm').hidden=false; $('m1').focus(); });
@@ -1664,7 +1682,7 @@ $('acmGo').onclick=()=>{ if(acmKind==='lineup'){ $('acmErr').textContent='Bir pi
       const t=$('m2').value; if(t){ a.nav='turn'; } a.status='Heading '+pad3(n); if(t){ a.turnDir=t==='L'?-1:1; a.nav='hdgdir'; } }
     if(acmKind==='spd'&&!a.air){ if(n<1||n>TAXIMAX(a)){ err.textContent=`Taksi hızı 1–${TAXIMAX(a)} kt olmalı.`; return; }
       a.taxiSpd=n; if(a.path&&a.path.spd>=10&&a.mode!=='push') a.path.spd=n; a.status='Taksi hızı '+Math.round(n)+' kt'; a.prevTaxiStatus=a.prevTaxiStatus||a.status; }
-    else if(acmKind==='spd'){ const er=speedError(a,n); if(er){ err.textContent=er; return; } a.tgt.spd=n; a.status='Hız '+Math.round(n)+' kt'; }
+    else if(acmKind==='spd'){ const er=speedError(a,n); if(er){ err.textContent=er; return; } assignSpd(a,n); }
     if(acmKind==='alt'){ if(a.air&&n>a.perf.ceil){ err.textContent=`${a.perf.name} için en yüksek irtifa ${a.perf.ceil} ft.`; return; } a.tgt.alt=clamp(n,ELEV,a.perf.ceil); a.status=(n>a.alt?'Tırman ':'Alçal ')+Math.round(n)+' ft'; } }
   $('dlgAcm').hidden=true; renderStrips(); renderFMS(); };
 // directional turn (heading with left/right)
@@ -1677,7 +1695,7 @@ const _nav=nav; nav=function(a,dt){ if(a.nav==='hdgdir'){ a.glide=null; a.forceT
 function gaCmd(k){ const a=SEL; if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki bir uçak seç.'); return; }
   if(k==='L'||k==='R'||k==='H'){ const n=+$('gaHdg').value; if(!(n>=1&&n<=360)){ toast('Heading 001–360 arası olmalı.'); return; }
     a.app=null; a.cir=null; a.si=null; a.tgt.hdg=norm360(n); if(k==='H'){ a.nav='hdg'; a.status='Heading '+pad3(n); } else { a.nav='hdgdir'; a.turnDir=k==='L'?-1:1; a.status=(k==='L'?'Turn left ':'Turn right ')+'heading '+pad3(n); } }
-  if(k==='S'){ const n=+$('gaSpd').value, er=speedError(a,n); if(!n||er){ toast(er||'IAS gir.'); return; } a.tgt.spd=n; a.status='Hız '+n+' kt'; }
+  if(k==='S'){ const n=+$('gaSpd').value, er=speedError(a,n); if(!n||er){ toast(er||'IAS gir.'); return; } assignSpd(a,n); }
   if(k==='A'){ const n=+$('gaAlt').value; if(!n){ toast('İrtifa gir.'); return; } if(n>a.perf.ceil){ toast(`${a.perf.name} için en yüksek irtifa ${a.perf.ceil} ft.`); return; } if(n<ELEV+500){ toast('İrtifa meydan seviyesinin en az 500 ft üstünde olmalı.'); return; } a.tgt.alt=n; a.status=(n>a.alt?'Tırman ':'Alçal ')+n+' ft'; }
   if(k==='DL'||k==='DR'){ joinPattern(a,$('gaRwy').value,k==='DL'?'L':'R'); a.ga=false; }
   renderStrips(); renderFMS(); }
@@ -2025,7 +2043,7 @@ function openPattern(a){ acmKind='pick'; $('acmT').textContent=a.cs+' · Trafik 
 function setSpd(a,n){ if(!isFinite(n)||n<=0) return 'Hız gir.';
   if(!a.air){ const mx=TAXIMAX(a); if(n<1||n>mx) return `${a.kind==='veh'?'Araç':'Taksi'} hızı 1–${mx} kt olmalı.`;
     a.taxiSpd=n; if(a.path&&a.path.spd>=10&&a.mode!=='push') a.path.spd=n; a.status=(a.kind==='veh'?'Araç hızı ':'Taksi hızı ')+Math.round(n)+' kt'; if(a.kind==='ac') a.prevTaxiStatus=a.prevTaxiStatus||a.status; return ''; }
-  const er=speedError(a,n); if(er) return er; a.tgt.spd=n; a.status='Hız '+Math.round(n)+' kt'; return ''; }
+  const er=speedError(a,n); if(er) return er; assignSpd(a,n); return ''; }
 function setAlt(a,n){ if(!a.air) return 'Yerdeki uçağa irtifa verilmez.'; if(!isFinite(n)||!n) return 'İrtifa gir.';
   if(n>a.perf.ceil) return `${a.perf.name} için en yüksek irtifa ${a.perf.ceil} ft.`; if(n<ELEV+500) return 'İrtifa meydan seviyesinin en az 500 ft üstünde olmalı.';
   a.tgt.alt=n; a.status=(n>a.alt?'Tırman ':'Alçal ')+n+' ft'; return ''; }
@@ -2043,7 +2061,7 @@ function openEd(k){ const a=SEL; if(!a) return;
   const info=k==='spd'?(a.air?`Şu an IAS ${Math.round(a.ias)} kt · GS ${Math.round(a.gs||a.ias)} kt`:`Şu an ${Math.round(a.ias)} kt · en fazla ${TAXIMAX(a)} kt`):k==='alt'?`Şu an ${Math.round(a.alt)} ft`:`Şu an ${pad3(a.hdg)}°`;
   ed.innerHTML=`<b>${a.cs} · ${ttl}</b><div class="row"><input id="npIn" type="number" ${k==='alt'?'step="100"':''} value="${cur}"></div>`+
     (k==='hdg'?'<div class="row"><button data-d="" class="on">En kısa</button><button data-d="L">Sola</button><button data-d="R">Sağa</button></div>':'')+
-    `<div class="hint">${info}</div><div class="row"><button id="npEx" style="flex:1">Vazgeç</button><button id="npEgo" class="pri" style="flex:1">Uygula</button></div><div class="err" id="npEerr" style="margin:0"></div>`;
+    `<div class="hint">${info}</div>${k==='spd'?spdNote(a):''}<div class="row"><button id="npEx" style="flex:1">Vazgeç</button><button id="npEgo" class="pri" style="flex:1">Uygula</button></div><div class="err" id="npEerr" style="margin:0"></div>`;
   const pf=$('npPf'); ed.style.left=Math.max(0,pf.offsetLeft+pf.offsetWidth/2-100)+'px'; ed.style.top=(pf.offsetTop+24)+'px'; ed.hidden=false;
   const inp=$('npIn'); inp.focus(); inp.select();
   ed.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{ dir=b.dataset.d; ed.querySelectorAll('[data-d]').forEach(x=>x.classList.toggle('on',x===b)); inp.focus(); });
