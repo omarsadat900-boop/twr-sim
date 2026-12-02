@@ -7,26 +7,38 @@ const WXM = (()=>{
   const inHg=h=>h*0.0295300;
   const dewFromRH=(T,RH)=>{ const a=17.625,b=243.04, g=Math.log(Math.max(1,RH)/100)+a*T/(b+T); return b*g/(a-g); };
   const qff=(qfeH,ft,T)=>qfeH*Math.exp(9.80665*(ft*0.3048)/(287.05*(T+273.15+0.0065*(ft*0.3048)/2)));
-  // inputs (what the instructor types)
-  const defaults={ dirMin:20, dirMax:40, spdMin:6, spdMax:10, QNH:1013, T:15, RH:63, vis:9999, cbase:'NCD', rvr:'P2000',
+  // inputs (what the instructor types). The wind is STEADY: exactly dir/spd, nothing moves on its own.
+  // Only if the instructor fills the optional fields does it vary: vrbFrom–vrbTo (direction band) and gst (gust peak, kt).
+  const defaults={ dir:30, spd:8, vrbFrom:null, vrbTo:null, gst:null, QNH:1013, T:15, RH:63, vis:9999, cbase:'NCD', rvr:'P2000',
                    Tmax:18, Tmin:7, rwyT:16, precip:'none', intensity:'mod', storm:false, gust:null };
-  // a smooth pseudo-random walk between 0..1
+  const num=v=>v===null||v===undefined||v===''||!isFinite(+v)?null:+v;
+  // older saved states had a range (dirMin–dirMax / spdMin–spdMax): turn them into the steady form once
+  function migrate(I){
+    if(I.dir==null&&I.dirMin!=null){ const sp=((I.dirMax-I.dirMin)%360+360)%360; I.dir=Math.round((I.dirMin+sp/2)%360); }
+    if(I.spd==null&&I.spdMin!=null) I.spd=Math.round(I.spdMax!=null?I.spdMax:I.spdMin);
+    delete I.dirMin; delete I.dirMax; delete I.spdMin; delete I.spdMax; return I;
+  }
+  const hasVrb=I=>num(I.vrbFrom)!=null&&num(I.vrbTo)!=null&&num(I.vrbFrom)!==num(I.vrbTo);
+  const hasGst=I=>num(I.gst)!=null&&num(I.gst)>num(I.spd);
+  const windKey=I=>[I.dir,I.spd,I.vrbFrom,I.vrbTo,I.gst].join(',');
+  // a smooth pseudo-random walk between 0..1 (only used when a variable band or gust is entered)
   function walker(seed){ let v=Math.random(), t=Math.random(), s=seed; return dt=>{ t+=dt*(0.15+0.1*Math.sin(s+=dt*0.07)); v=0.5+0.5*Math.sin(t*1.7+Math.sin(t*0.6)*2.1); return v; }; }
   function create(){
     const st={ inp:Object.assign({},defaults), hist:[], cur:{dir:30,spd:8}, wd:walker(1.3), ws:walker(4.1), t:0 };
-    // instantaneous wind, called every second by the owner
+    // instantaneous wind, called every second by the owner (dt=0: recompute now without moving the walk)
     st.tick=function(dt){
-      const I=st.inp; st.t+=dt;
+      const I=migrate(st.inp); st.t+=dt;
+      if(I.gust && !(I.gust.until>Date.now())) I.gust=null;
       // a new wind typed by the instructor takes effect at once: the 2' and 10' figures start over from the new wind
-      const wk=[I.dirMin,I.dirMax,I.spdMin,I.spdMax].join(','); if(st.wk!==undefined&&st.wk!==wk) st.hist.length=0; st.wk=wk;
-      const span=((I.dirMax-I.dirMin)%360+360)%360;
-      let dir=I.dirMin+span*st.wd(dt), spd=I.spdMin+(I.spdMax-I.spdMin)*st.ws(dt);
-      if(I.storm){ spd+= (Math.random()<0.15? 8+Math.random()*10 : 0); dir+=(Math.random()-0.5)*40; }
-      if(I.gust && I.gust.until>Date.now()){ dir=I.gust.dir+(Math.random()-0.5)*10; spd=I.gust.spd+(Math.random()-0.5)*4; }
-      else if(I.gust) I.gust=null;
-      st.cur={ dir:((dir%360)+360)%360, spd:Math.max(0,spd) };
-      st.hist.push([Date.now(),st.cur.dir,st.cur.spd]);
-      const cut=Date.now()-600000; while(st.hist.length&&st.hist[0][0]<cut) st.hist.shift();
+      const wk=windKey(I); if(st.wk!==undefined&&st.wk!==wk) st.hist.length=0; st.wk=wk;
+      let dir=num(I.dir)??0, spd=Math.max(0,num(I.spd)??0);
+      const a=st.wd(dt), b=st.ws(dt);
+      if(hasVrb(I)){ const f=num(I.vrbFrom), span=((num(I.vrbTo)-f)%360+360)%360; dir=f+span*a; }
+      if(hasGst(I)){ spd=spd+(num(I.gst)-spd)*Math.pow(b,3); }
+      if(I.gust){ dir=I.gust.dir; spd=I.gust.spd; }      // "Ani rüzgâr" button: exactly what was announced, for 45 s
+      st.cur={ dir:Math.round(((dir%360)+360)%360), spd:Math.round(Math.max(0,spd)) };
+      const n=Date.now(); if(dt>0||!st.hist.length) st.hist.push([n,st.cur.dir,st.cur.spd]); else st.hist[st.hist.length-1]=[n,st.cur.dir,st.cur.spd];
+      const cut=n-600000; while(st.hist.length&&st.hist[0][0]<cut) st.hist.shift();
     };
     st.snapshot=function(elev){ return { inp:st.inp, cur:st.cur, hist:st.hist.slice(-600) }; };
     return st;
@@ -36,7 +48,7 @@ const WXM = (()=>{
     const cut=Date.now()-sec*1000, h=hist.filter(r=>r[0]>=cut); if(!h.length) return null;
     let sx=0,sy=0,sm=0,mn=1e9,mx=-1,dmn=null,dmx=null;
     h.forEach(([,d,s])=>{ const r=d*Math.PI/180; sx+=Math.sin(r)*s; sy+=Math.cos(r)*s; sm+=s; if(s<mn){mn=s;dmn=d;} if(s>mx){mx=s;dmx=d;} });
-    const ad=(Math.atan2(sx,sy)*180/Math.PI+360)%360;
+    const ad=(sx||sy)?(Math.atan2(sx,sy)*180/Math.PI+360)%360:h[h.length-1][1];
     return { min:Math.round(mn), ave:Math.round(sm/h.length), max:Math.round(mx), dMin:dmn, dAve:ad, dMax:dmx };
   }
   function derived(inp,elev){
@@ -48,7 +60,7 @@ const WXM = (()=>{
     let s=''; if(inp.storm) s=(i)+'TS'+p; else if(p) s=i+p;
     return s||'NSW';
   }
-  return { create, stats, derived, presentWx, pad3, qfe, inHg };
+  return { create, stats, derived, presentWx, pad3, qfe, inHg, migrate, windKey, hasVrb };
 })();
 
 // ---------- shared AWOS rendering (same look on ATC and pilot screens) ----------
@@ -74,8 +86,8 @@ const AWOS = (()=>{
     for(let d=0;d<360;d+=10){ const big=d%30===0, [x1,y1]=P(d,r), [x2,y2]=P(d,r-(big?8:5)); s+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#222" stroke-width="${big?1.6:1}"/>`; }
     for(let d=30;d<=360;d+=30){ const [x,y]=P(d,r+15); s+=`<text x="${x}" y="${y}" font-size="13" font-family="Helvetica Neue,Helvetica,Arial,sans-serif" text-anchor="middle" dominant-baseline="central" fill="#111">${String(d/10).padStart(2,'0')}</text>`; }
     // variability band on the rim
-    const span=((inp.dirMax-inp.dirMin)%360+360)%360;
-    if(span>0){ const a0=P(inp.dirMin,r+3),a1=P(inp.dirMax,r+3); s+=`<path d="M${a0} A${r+3},${r+3} 0 ${span>180?1:0} 1 ${a1}" fill="none" stroke="#1e9a46" stroke-width="5"/>`; }
+    const vF=+inp.vrbFrom, vT=+inp.vrbTo, span=WXM.hasVrb(inp)?((vT-vF)%360+360)%360:0;
+    if(span>0){ const a0=P(vF,r+3),a1=P(vT,r+3); s+=`<path d="M${a0} A${r+3},${r+3} 0 ${span>180?1:0} 1 ${a1}" fill="none" stroke="#1e9a46" stroke-width="5"/>`; }
     // runway axis
     const [r1x,r1y]=P(qfu,r-10),[r2x,r2y]=P(qfu+180,r-10);
     s+=`<line x1="${r1x}" y1="${r1y}" x2="${r2x}" y2="${r2y}" stroke="#111" stroke-width="4" stroke-linecap="round"/>`;
