@@ -182,10 +182,14 @@ const pad3=WXM.pad3;
 let lastHistPush=0;
 function remoteCur(c){ WXL.cur=c; WXR_t=Date.now(); WXR=null; const n=Date.now(); if(n-lastHistPush>=1000){ lastHistPush=n; WXL.hist.push([n,c.dir,c.spd]); const cut=n-600000; while(WXL.hist.length&&WXL.hist[0][0]<cut) WXL.hist.shift(); } }
 function wxNow(){ return (WXR && Date.now()-WXR_t<4000) ? WXR : {inp:WXL.inp,cur:WXL.cur,hist:WXL.hist}; }
-function applyRemote(w){ if(!w||!w.inp) return; Object.assign(WXL.inp,w.inp); if(w.cur){ WXR={inp:w.inp,cur:w.cur,hist:w.hist||[]}; WXR_t=Date.now(); } if(Array.isArray(w.hist)) WXL.hist=w.hist.slice();   // the pilot's history wins (it restarts when a new wind is typed)
+function applyRemote(w){ if(!w||!w.inp) return; if((w.inp.v||0)<(WXL.inp.v||0)) return;   // never step back to an older setting
+  const k0=WXM.windKey(WXL.inp); Object.assign(WXL.inp,w.inp); WXM.migrate(WXL.inp);
+  if(WXM.windKey(WXL.inp)!==k0){ WXL.hist.length=0; lastHistPush=0; WXL.wk=undefined; WXL.tick(0); WXR=null; }   // new wind typed: show it now, 2'/10' start over from it
+  if(w.cur){ WXR={inp:w.inp,cur:w.cur,hist:w.hist||[]}; WXR_t=Date.now(); } if(Array.isArray(w.hist)) WXL.hist=w.hist.slice();
+  try{ renderAWOS(); }catch(e){}   // the pilot's history wins (it restarts when a new wind is typed)
   document.getElementById('wxSrc').textContent='Hava durumu pilot (instructor) ekranından geliyor. Sadece pilot değiştirebilir.'; }
 try{ const bc=new BroadcastChannel('twrsim'); bc.onmessage=e=>{ if(e.data&&e.data.t==='state'){ applyRemote(e.data.wx); window.__sb=e.data.sb||[]; window.__traffic=window.__traffic||{}; window.__traffic.local=e.data.traffic||[]; } }; }catch(e){}
-try{ const w=JSON.parse(localStorage.getItem('twrsim.wx')||'null'); if(w&&w.inp) Object.assign(WXL.inp,w.inp); }catch(e){}
+try{ const w=JSON.parse(localStorage.getItem('twrsim.wx')||'null'); if(w&&w.inp){ Object.assign(WXL.inp,w.inp); WXM.migrate(WXL.inp); WXL.inp.v=0; } }catch(e){}   // a saved copy never outranks what a pilot sends
 for(let i=0;i<5;i++) WXL.tick(1);
 
 let active=null;
