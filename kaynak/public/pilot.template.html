@@ -1706,10 +1706,8 @@ function renderAWOS(){
 function buildWxInputs(){
   const I=WX.inp;
   $('wxin').innerHTML=`
-    <label>Rüzgâr yönü (°)<input id="wDir" type="number" min="0" max="360" value="${I.dir}"></label>
-    <label>Rüzgâr hızı (kt)<input id="wSp" type="number" min="0" value="${I.spd}"></label>
-    <label>Değişken yön <small>(boş = yok)</small><span class="pair"><input id="wV1" type="number" placeholder="—" value="${I.vrbFrom??''}"><span>V</span><input id="wV2" type="number" placeholder="—" value="${I.vrbTo??''}"></span></label>
-    <label>Hamle G (kt) <small>(boş = yok)</small><input id="wGst" type="number" placeholder="—" value="${I.gst??''}"></label>
+    <label>Rüzgâr yönü (°) <small>sağ boş = sabit</small><span class="pair"><input id="wDir" type="number" min="0" max="360" value="${I.dir}"><span>–</span><input id="wDir2" type="number" min="0" max="360" placeholder="—" value="${I.dirTo??''}"></span></label>
+    <label>Rüzgâr hızı (kt) <small>sağ boş = sabit</small><span class="pair"><input id="wSp" type="number" min="0" value="${I.spd}"><span>–</span><input id="wSp2" type="number" min="0" placeholder="—" value="${I.spdTo??''}"></span></label>
     <label>QNH (hPa)<input id="wQnh" type="number" step="0.1" value="${I.QNH}"></label>
     <label>Sıcaklık (°C)<input id="wT" type="number" step="0.1" value="${I.T}"></label>
     <label>Nem (RH %)<input id="wRH" type="number" value="${I.RH}"></label>
@@ -1727,21 +1725,21 @@ function buildWxInputs(){
       <span class="calc" id="wxCalc"></span>
     </span>`;
   // every keystroke goes out at once (short debounce so "22" is not sent as "2" then "22")
-  const live=(id,fn)=>{ let t=0; const go=()=>{ clearTimeout(t); fn($(id).value); }; $(id).oninput=()=>{ clearTimeout(t); t=setTimeout(go,350); }; $(id).onchange=go; };
+  const live=(id,fn)=>{ let t=0; const go=()=>{ clearTimeout(t); fn($(id).value); }; $(id).oninput=()=>{ clearTimeout(t); t=setTimeout(go,250); }; $(id).onchange=go; };
   const num=(id,k)=>live(id,v=>{ v=parseFloat(v); if(isFinite(v)&&I[k]!==v){ I[k]=v; wxChanged(); } });
   const opt=(id,k)=>live(id,v=>{ v=v.trim()===''?null:parseFloat(v); if(v!==null&&!isFinite(v)) return; if(I[k]!==v){ I[k]=v; wxChanged(); } });
-  num('wDir','dir'); num('wSp','spd'); opt('wV1','vrbFrom'); opt('wV2','vrbTo'); opt('wGst','gst'); num('wQnh','QNH'); num('wT','T'); num('wRH','RH'); num('wVis','vis'); num('wTx','Tmax'); num('wTn','Tmin'); num('wRwT','rwyT');
+  num('wDir','dir'); num('wSp','spd'); opt('wDir2','dirTo'); opt('wSp2','spdTo'); num('wQnh','QNH'); num('wT','T'); num('wRH','RH'); num('wVis','vis'); num('wTx','Tmax'); num('wTn','Tmin'); num('wRwT','rwyT');
   $('wRvr').onchange=()=>{ I.rvr=$('wRvr').value.trim()||'P2000'; wxChanged(); };
   $('wCb').onchange=()=>{ I.cbase=$('wCb').value.trim()||'NCD'; wxChanged(); };
   $('wRwy').onchange=()=>{ activeRwy=$('wRwy').value; wxChanged(); };
   $('wInt').onchange=()=>{ I.intensity=$('wInt').value; wxChanged(); };
   $('wxin').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{ I.precip=b.dataset.p; if(b.dataset.p==='none') I.storm=false; wxChanged(true); });
   $('wxin').querySelector('[data-s]').onclick=()=>{ I.storm=!I.storm; wxChanged(true); };
-  $('wxin').querySelector('[data-g]').onclick=()=>{ const d=Math.round(norm360(I.dir+60+Math.random()*60)), s=Math.max(I.spd,10)+10+Math.round(Math.random()*10);
+  $('wxin').querySelector('[data-g]').onclick=()=>{ const d=Math.round(norm360(I.dir+60+Math.random()*60)), s=Math.max(I.spdTo??I.spd,10)+10+Math.round(Math.random()*10);
     I.gust={dir:d,spd:s,until:Date.now()+45000}; toast(`Ani rüzgâr değişimi: ${pad3(d)}° ${s} kt, 45 sn`); wxChanged(); };
   $('wxin').classList.toggle('ro',wxAuto);
 }
-function wxChanged(rebuild){ const I=WX.inp; I.v=Date.now(); I.dir=Math.round(norm360(I.dir)); I.spd=Math.max(0,I.spd); I.RH=clamp(I.RH,1,100);
+function wxChanged(rebuild){ const I=WX.inp; I.v=Date.now(); I.dir=Math.round(norm360(I.dir)); I.spd=Math.max(0,I.spd); if(I.dirTo!=null) I.dirTo=Math.round(norm360(I.dirTo)); if(I.spdTo!=null) I.spdTo=Math.max(0,I.spdTo); I.RH=clamp(I.RH,1,100);
   WX.tick(0);   // the new wind is the current wind right now (not on the next 1 s tick)
   if(rebuild) buildWxInputs(); renderAWOS(); broadcast(true); }
 document.querySelectorAll('#wxMode button').forEach(b=>b.onclick=()=>{ wxAuto=b.dataset.m==='auto'; document.querySelectorAll('#wxMode button').forEach(x=>x.classList.toggle('on',x===b)); buildWxInputs(); });

@@ -356,37 +356,40 @@ const WXM = (()=>{
   const inHg=h=>h*0.0295300;
   const dewFromRH=(T,RH)=>{ const a=17.625,b=243.04, g=Math.log(Math.max(1,RH)/100)+a*T/(b+T); return b*g/(a-g); };
   const qff=(qfeH,ft,T)=>qfeH*Math.exp(9.80665*(ft*0.3048)/(287.05*(T+273.15+0.0065*(ft*0.3048)/2)));
-  // inputs (what the instructor types). The wind is STEADY: exactly dir/spd, nothing moves on its own.
-  // Only if the instructor fills the optional fields does it vary: vrbFrom–vrbTo (direction band) and gst (gust peak, kt).
-  const defaults={ dir:30, spd:8, vrbFrom:null, vrbTo:null, gst:null, QNH:1013, T:15, RH:63, vis:9999, cbase:'NCD', rvr:'P2000',
+  // inputs (what the instructor types). Two boxes for direction and two for speed:
+  //   only the left box filled  -> exactly that value, steady, nothing moves on its own
+  //   both boxes filled         -> the value jumps to a random point inside the range every 2-3 s
+  const defaults={ dir:30, dirTo:null, spd:8, spdTo:null, QNH:1013, T:15, RH:63, vis:9999, cbase:'NCD', rvr:'P2000',
                    Tmax:18, Tmin:7, rwyT:16, precip:'none', intensity:'mod', storm:false, gust:null };
   const num=v=>v===null||v===undefined||v===''||!isFinite(+v)?null:+v;
-  // older saved states had a range (dirMin–dirMax / spdMin–spdMax): turn them into the steady form once
+  // older saved states (dirMin–dirMax / spdMin–spdMax, or vrbFrom/vrbTo/gst) become the left box only
   function migrate(I){
-    if(I.dir==null&&I.dirMin!=null){ const sp=((I.dirMax-I.dirMin)%360+360)%360; I.dir=Math.round((I.dirMin+sp/2)%360); }
-    if(I.spd==null&&I.spdMin!=null) I.spd=Math.round(I.spdMax!=null?I.spdMax:I.spdMin);
-    delete I.dirMin; delete I.dirMax; delete I.spdMin; delete I.spdMax; return I;
+    if(I.dir==null&&I.dirMin!=null) I.dir=Math.round(I.dirMin);
+    if(I.spd==null&&I.spdMin!=null) I.spd=Math.round(I.spdMin);
+    if(I.dirTo===undefined) I.dirTo=null; if(I.spdTo===undefined) I.spdTo=null;
+    ['dirMin','dirMax','spdMin','spdMax','vrbFrom','vrbTo','gst'].forEach(k=>delete I[k]); return I;
   }
-  const hasVrb=I=>num(I.vrbFrom)!=null&&num(I.vrbTo)!=null&&num(I.vrbFrom)!==num(I.vrbTo);
-  const hasGst=I=>num(I.gst)!=null&&num(I.gst)>num(I.spd);
-  const windKey=I=>[I.dir,I.spd,I.vrbFrom,I.vrbTo,I.gst].join(',');
-  // a smooth pseudo-random walk between 0..1 (only used when a variable band or gust is entered)
-  function walker(seed){ let v=Math.random(), t=Math.random(), s=seed; return dt=>{ t+=dt*(0.15+0.1*Math.sin(s+=dt*0.07)); v=0.5+0.5*Math.sin(t*1.7+Math.sin(t*0.6)*2.1); return v; }; }
+  const hasVrb=I=>num(I.dir)!=null&&num(I.dirTo)!=null&&num(I.dir)!==num(I.dirTo);
+  const hasSpdRange=I=>num(I.spd)!=null&&num(I.spdTo)!=null&&num(I.spd)!==num(I.spdTo);
+  const windKey=I=>[I.dir,I.dirTo,I.spd,I.spdTo].join(',');
   function create(){
-    const st={ inp:Object.assign({},defaults), hist:[], cur:{dir:30,spd:8}, wd:walker(1.3), ws:walker(4.1), t:0 };
-    // instantaneous wind, called every second by the owner (dt=0: recompute now without moving the walk)
+    const st={ inp:Object.assign({},defaults), hist:[], cur:{dir:30,spd:8}, t:0, nj:0, jd:null, js:null };
+    // instantaneous wind, called every second by the owner (dt=0: recompute right now, e.g. after a new value was typed)
     st.tick=function(dt){
-      const I=migrate(st.inp); st.t+=dt;
-      if(I.gust && !(I.gust.until>Date.now())) I.gust=null;
+      const I=migrate(st.inp), n=Date.now(); st.t+=dt;
+      if(I.gust && !(I.gust.until>n)) I.gust=null;
       // a new wind typed by the instructor takes effect at once: the 2' and 10' figures start over from the new wind
-      const wk=windKey(I); if(st.wk!==undefined&&st.wk!==wk) st.hist.length=0; st.wk=wk;
-      let dir=num(I.dir)??0, spd=Math.max(0,num(I.spd)??0);
-      const a=st.wd(dt), b=st.ws(dt);
-      if(hasVrb(I)){ const f=num(I.vrbFrom), span=((num(I.vrbTo)-f)%360+360)%360; dir=f+span*a; }
-      if(hasGst(I)){ spd=spd+(num(I.gst)-spd)*Math.pow(b,3); }
+      const wk=windKey(I); if(st.wk!==wk){ if(st.wk!==undefined) st.hist.length=0; st.wk=wk; st.nj=0; }
+      if(n>=st.nj){   // time for the next random jump inside the entered range(s)
+        st.nj=n+2000+Math.random()*1000;
+        const d0=num(I.dir)??0, s0=num(I.spd)??0;
+        st.jd=hasVrb(I)? d0+(((num(I.dirTo)-d0)%360+360)%360)*Math.random() : null;
+        st.js=hasSpdRange(I)? Math.min(s0,num(I.spdTo))+Math.abs(num(I.spdTo)-s0)*Math.random() : null;
+      }
+      let dir=st.jd??(num(I.dir)??0), spd=st.js??Math.max(0,num(I.spd)??0);
       if(I.gust){ dir=I.gust.dir; spd=I.gust.spd; }      // "Ani rüzgâr" button: exactly what was announced, for 45 s
-      st.cur={ dir:Math.round(((dir%360)+360)%360), spd:Math.round(Math.max(0,spd)) };
-      const n=Date.now(); if(dt>0||!st.hist.length) st.hist.push([n,st.cur.dir,st.cur.spd]); else st.hist[st.hist.length-1]=[n,st.cur.dir,st.cur.spd];
+      st.cur={ dir:Math.round(((dir%360)+360)%360)||360, spd:Math.round(Math.max(0,spd)) };
+      if(dt>0||!st.hist.length) st.hist.push([n,st.cur.dir,st.cur.spd]); else st.hist[st.hist.length-1]=[n,st.cur.dir,st.cur.spd];
       const cut=n-600000; while(st.hist.length&&st.hist[0][0]<cut) st.hist.shift();
     };
     st.snapshot=function(elev){ return { inp:st.inp, cur:st.cur, hist:st.hist.slice(-600) }; };
@@ -435,7 +438,7 @@ const AWOS = (()=>{
     for(let d=0;d<360;d+=10){ const big=d%30===0, [x1,y1]=P(d,r), [x2,y2]=P(d,r-(big?8:5)); s+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#222" stroke-width="${big?1.6:1}"/>`; }
     for(let d=30;d<=360;d+=30){ const [x,y]=P(d,r+15); s+=`<text x="${x}" y="${y}" font-size="13" font-family="Helvetica Neue,Helvetica,Arial,sans-serif" text-anchor="middle" dominant-baseline="central" fill="#111">${String(d/10).padStart(2,'0')}</text>`; }
     // variability band on the rim
-    const vF=+inp.vrbFrom, vT=+inp.vrbTo, span=WXM.hasVrb(inp)?((vT-vF)%360+360)%360:0;
+    const vF=+inp.dir, vT=+inp.dirTo, span=WXM.hasVrb(inp)?((vT-vF)%360+360)%360:0;
     if(span>0){ const a0=P(vF,r+3),a1=P(vT,r+3); s+=`<path d="M${a0} A${r+3},${r+3} 0 ${span>180?1:0} 1 ${a1}" fill="none" stroke="#1e9a46" stroke-width="5"/>`; }
     // runway axis
     const [r1x,r1y]=P(qfu,r-10),[r2x,r2y]=P(qfu+180,r-10);
@@ -1919,10 +1922,8 @@ function renderAWOS(){
 function buildWxInputs(){
   const I=WX.inp;
   $('wxin').innerHTML=`
-    <label>Rüzgâr yönü (°)<input id="wDir" type="number" min="0" max="360" value="${I.dir}"></label>
-    <label>Rüzgâr hızı (kt)<input id="wSp" type="number" min="0" value="${I.spd}"></label>
-    <label>Değişken yön <small>(boş = yok)</small><span class="pair"><input id="wV1" type="number" placeholder="—" value="${I.vrbFrom??''}"><span>V</span><input id="wV2" type="number" placeholder="—" value="${I.vrbTo??''}"></span></label>
-    <label>Hamle G (kt) <small>(boş = yok)</small><input id="wGst" type="number" placeholder="—" value="${I.gst??''}"></label>
+    <label>Rüzgâr yönü (°) <small>sağ boş = sabit</small><span class="pair"><input id="wDir" type="number" min="0" max="360" value="${I.dir}"><span>–</span><input id="wDir2" type="number" min="0" max="360" placeholder="—" value="${I.dirTo??''}"></span></label>
+    <label>Rüzgâr hızı (kt) <small>sağ boş = sabit</small><span class="pair"><input id="wSp" type="number" min="0" value="${I.spd}"><span>–</span><input id="wSp2" type="number" min="0" placeholder="—" value="${I.spdTo??''}"></span></label>
     <label>QNH (hPa)<input id="wQnh" type="number" step="0.1" value="${I.QNH}"></label>
     <label>Sıcaklık (°C)<input id="wT" type="number" step="0.1" value="${I.T}"></label>
     <label>Nem (RH %)<input id="wRH" type="number" value="${I.RH}"></label>
@@ -1940,21 +1941,21 @@ function buildWxInputs(){
       <span class="calc" id="wxCalc"></span>
     </span>`;
   // every keystroke goes out at once (short debounce so "22" is not sent as "2" then "22")
-  const live=(id,fn)=>{ let t=0; const go=()=>{ clearTimeout(t); fn($(id).value); }; $(id).oninput=()=>{ clearTimeout(t); t=setTimeout(go,350); }; $(id).onchange=go; };
+  const live=(id,fn)=>{ let t=0; const go=()=>{ clearTimeout(t); fn($(id).value); }; $(id).oninput=()=>{ clearTimeout(t); t=setTimeout(go,250); }; $(id).onchange=go; };
   const num=(id,k)=>live(id,v=>{ v=parseFloat(v); if(isFinite(v)&&I[k]!==v){ I[k]=v; wxChanged(); } });
   const opt=(id,k)=>live(id,v=>{ v=v.trim()===''?null:parseFloat(v); if(v!==null&&!isFinite(v)) return; if(I[k]!==v){ I[k]=v; wxChanged(); } });
-  num('wDir','dir'); num('wSp','spd'); opt('wV1','vrbFrom'); opt('wV2','vrbTo'); opt('wGst','gst'); num('wQnh','QNH'); num('wT','T'); num('wRH','RH'); num('wVis','vis'); num('wTx','Tmax'); num('wTn','Tmin'); num('wRwT','rwyT');
+  num('wDir','dir'); num('wSp','spd'); opt('wDir2','dirTo'); opt('wSp2','spdTo'); num('wQnh','QNH'); num('wT','T'); num('wRH','RH'); num('wVis','vis'); num('wTx','Tmax'); num('wTn','Tmin'); num('wRwT','rwyT');
   $('wRvr').onchange=()=>{ I.rvr=$('wRvr').value.trim()||'P2000'; wxChanged(); };
   $('wCb').onchange=()=>{ I.cbase=$('wCb').value.trim()||'NCD'; wxChanged(); };
   $('wRwy').onchange=()=>{ activeRwy=$('wRwy').value; wxChanged(); };
   $('wInt').onchange=()=>{ I.intensity=$('wInt').value; wxChanged(); };
   $('wxin').querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{ I.precip=b.dataset.p; if(b.dataset.p==='none') I.storm=false; wxChanged(true); });
   $('wxin').querySelector('[data-s]').onclick=()=>{ I.storm=!I.storm; wxChanged(true); };
-  $('wxin').querySelector('[data-g]').onclick=()=>{ const d=Math.round(norm360(I.dir+60+Math.random()*60)), s=Math.max(I.spd,10)+10+Math.round(Math.random()*10);
+  $('wxin').querySelector('[data-g]').onclick=()=>{ const d=Math.round(norm360(I.dir+60+Math.random()*60)), s=Math.max(I.spdTo??I.spd,10)+10+Math.round(Math.random()*10);
     I.gust={dir:d,spd:s,until:Date.now()+45000}; toast(`Ani rüzgâr değişimi: ${pad3(d)}° ${s} kt, 45 sn`); wxChanged(); };
   $('wxin').classList.toggle('ro',wxAuto);
 }
-function wxChanged(rebuild){ const I=WX.inp; I.v=Date.now(); I.dir=Math.round(norm360(I.dir)); I.spd=Math.max(0,I.spd); I.RH=clamp(I.RH,1,100);
+function wxChanged(rebuild){ const I=WX.inp; I.v=Date.now(); I.dir=Math.round(norm360(I.dir)); I.spd=Math.max(0,I.spd); if(I.dirTo!=null) I.dirTo=Math.round(norm360(I.dirTo)); if(I.spdTo!=null) I.spdTo=Math.max(0,I.spdTo); I.RH=clamp(I.RH,1,100);
   WX.tick(0);   // the new wind is the current wind right now (not on the next 1 s tick)
   if(rebuild) buildWxInputs(); renderAWOS(); broadcast(true); }
 document.querySelectorAll('#wxMode button').forEach(b=>b.onclick=()=>{ wxAuto=b.dataset.m==='auto'; document.querySelectorAll('#wxMode button').forEach(x=>x.classList.toggle('on',x===b)); buildWxInputs(); });
