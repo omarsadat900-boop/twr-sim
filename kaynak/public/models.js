@@ -218,7 +218,7 @@ const MODELS = (()=>{
     B744:{Lr:70.7,fan:[[13.62,3.09,25.49,1.26],[21.60,3.69,33.08,1.2]]},
     A359:{Lr:66.8,fan:[[10.19,0.25,22.14,1.6]]},
     BE40:{Lr:14.8,fan:[[1.45,1.95,8.25,0.42]]},  GLF5:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},  GLF4:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},
-    DH8D:{Lr:32.8,prop:{hub:[4.4,3.22],z0:10.8,z1:11.22,r0:0.6,r1:2.3,blades:6}},
+    DH8D:{Lr:32.8,prop:{hub:[4.4,3.22],z0:10.8,z1:11.22,r0:0.15,r1:2.3,blades:6}},
     C172:{Lr:8.3,prop:{hub:[0,1.32],z0:-0.2,z1:0.12,r0:0.06,r1:1.15,blades:2}},
   };
   // cut the propeller blades out of the model (template, aircraft space) into their own meshes, one group per hub
