@@ -182,10 +182,14 @@ const pad3=WXM.pad3;
 let lastHistPush=0;
 function remoteCur(c){ WXL.cur=c; WXR_t=Date.now(); WXR=null; const n=Date.now(); if(n-lastHistPush>=1000){ lastHistPush=n; WXL.hist.push([n,c.dir,c.spd]); const cut=n-600000; while(WXL.hist.length&&WXL.hist[0][0]<cut) WXL.hist.shift(); } }
 function wxNow(){ return (WXR && Date.now()-WXR_t<4000) ? WXR : {inp:WXL.inp,cur:WXL.cur,hist:WXL.hist}; }
-function applyRemote(w){ if(!w||!w.inp) return; Object.assign(WXL.inp,w.inp); if(w.cur){ WXR={inp:w.inp,cur:w.cur,hist:w.hist||[]}; WXR_t=Date.now(); } if(Array.isArray(w.hist)) WXL.hist=w.hist.slice();   // the pilot's history wins (it restarts when a new wind is typed)
+function applyRemote(w){ if(!w||!w.inp) return; if((w.inp.v||0)<(WXL.inp.v||0)) return;   // never step back to an older setting
+  const k0=WXM.windKey(WXL.inp); Object.assign(WXL.inp,w.inp); WXM.migrate(WXL.inp);
+  if(WXM.windKey(WXL.inp)!==k0){ WXL.hist.length=0; lastHistPush=0; WXL.wk=undefined; WXL.tick(0); WXR=null; }   // new wind typed: show it now, 2'/10' start over from it
+  if(w.cur){ WXR={inp:w.inp,cur:w.cur,hist:w.hist||[]}; WXR_t=Date.now(); } if(Array.isArray(w.hist)) WXL.hist=w.hist.slice();
+  try{ renderAWOS(); }catch(e){}   // the pilot's history wins (it restarts when a new wind is typed)
   document.getElementById('wxSrc').textContent='Hava durumu pilot (instructor) ekranından geliyor. Sadece pilot değiştirebilir.'; }
 try{ const bc=new BroadcastChannel('twrsim'); bc.onmessage=e=>{ if(e.data&&e.data.t==='state'){ applyRemote(e.data.wx); window.__sb=e.data.sb||[]; window.__traffic=window.__traffic||{}; window.__traffic.local=e.data.traffic||[]; } }; }catch(e){}
-try{ const w=JSON.parse(localStorage.getItem('twrsim.wx')||'null'); if(w&&w.inp) Object.assign(WXL.inp,w.inp); }catch(e){}
+try{ const w=JSON.parse(localStorage.getItem('twrsim.wx')||'null'); if(w&&w.inp){ Object.assign(WXL.inp,w.inp); WXM.migrate(WXL.inp); WXL.inp.v=0; } }catch(e){}   // a saved copy never outranks what a pilot sends
 for(let i=0;i<5;i++) WXL.tick(1);
 
 let active=null;
@@ -952,24 +956,68 @@ function nightFrame(night,active){
     for(let k=0;k<4;k++){ const col=k<nW?PAPI_W:PAPI_R; c.setXYZ(k,col.r,col.g,col.b); } c.needsUpdate=true; }
 }
 // ---------- aircraft external lights on the 3D models (LGT-03/05) ----------
-const LTC={navL:'#ff2a2a',navR:'#2bff6e',tail:'#ffffff',beaconTop:'#ff3b30',beaconBot:'#ff3b30',strobeL:'#ffffff',strobeR:'#ffffff',landing:'#fff6dc',taxi:'#fff6dc'};
-const POOL=(()=>{ const g=new THREE.CircleGeometry(1,24); g.rotateX(-Math.PI/2); return g; })();
+// Landing lights sit in the wing roots and the taxi light on the nose-gear leg, as on the real aircraft. Each one is a
+// small bright point that keeps its size close up (it never swallows the nose) and shrinks to a sharp star far away,
+// plus, at night, a straight beam shining forward and a lit patch on the ground ahead. All of them only show from the front.
+const LTC={navL:'#ff2a2a',navR:'#2bff6e',tail:'#ffffff',beaconTop:'#ff3b30',beaconBot:'#ff3b30',strobeL:'#ffffff',strobeR:'#ffffff'};
+const POOL=(()=>{ const g=new THREE.CircleGeometry(1,32); g.rotateX(-Math.PI/2); return g; })();
+// light beam: an open cone along -z from the lamp; bright at the lamp, fading out along its length and toward its edges
+const BEAM_VS='#include <common>\n#include <logdepthbuf_pars_vertex>\nvarying float vA; varying vec3 vN, vV; void main(){ vA=uv.y; vec4 mv=modelViewMatrix*vec4(position,1.0); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv;\n#include <logdepthbuf_vertex>\n}';   // log depth chunks: the renderer uses a logarithmic depth buffer
+const BEAM_FS='#include <logdepthbuf_pars_fragment>\nuniform vec3 col; uniform float op; varying float vA; varying vec3 vN, vV; void main(){\n#include <logdepthbuf_fragment>\n float e=abs(dot(normalize(vN),normalize(vV))); float a=op*pow(1.0-vA,1.6)*pow(e,1.4); gl_FragColor=vec4(col*a,1.0); }';
+const BEAMG={};
+function beamGeo(Lb,r0,r1){ const k=Lb+'|'+r0+'|'+r1; if(BEAMG[k]) return BEAMG[k];
+  const g=new THREE.CylinderGeometry(r0,r1,Lb,20,6,true); g.translate(0,-Lb/2,0); g.rotateX(Math.PI/2);   // lamp at the origin, beam along -z (forward)
+  { const p=g.attributes.position, uv=g.attributes.uv; for(let i=0;i<p.count;i++) uv.setY(i,Math.min(1,Math.max(0,-p.getZ(i)/Lb))); }
+  return BEAMG[k]=g; }
+function beamMesh(Lb,r0,r1,pitch){ const m=new THREE.Mesh(beamGeo(Lb,r0,r1),new THREE.ShaderMaterial({uniforms:{col:{value:new THREE.Color('#fff3d6')},op:{value:0}},vertexShader:BEAM_VS,fragmentShader:BEAM_FS,
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide}));
+  m.rotation.x=-pitch*Math.PI/180; m.renderOrder=6; m.visible=false; return m; }
+// where the lamps are on this type (model frame: nose -z, x right, y up), from the type's own dimensions
+function lampPos(sp){ const L=sp.L||30, R=sp.R||1.5, z0=-L/2, G=sp.gear||{h:2,wr:0.5,nose:L*0.12}, w=sp.wing||{span:L*0.9,zw:L*0.37,sw:L*0.18,dh:0,cr:L*0.18}, e=sp.eng||{};
+  const fusY=G.h+R*0.95, wy=sp.hw==='high'?fusY+R*0.9:fusY-R*0.62, xr=R*0.75, half=w.span/2;
+  const ex=e.type==='fan'?e.x[0]:e.type==='prop'?e.x:half*0.45, x=xr+(ex-xr)*(e.type==='prop'?0.55:0.4), f=(x-xr)/Math.max(0.1,half-xr);
+  const zLE=z0+w.zw+f*w.sw, yLE=wy+f*w.dh;
+  return { land:[[-x,yLE-R*0.05,zLE-0.25-R*0.15],[x,yLE-R*0.05,zLE-0.25-R*0.15]], taxi:[0,G.wr*2+G.h*0.45,z0+G.nose-Math.max(0.35,R*0.3)], nose:z0, R, L }; }
+function lampSprite(o,p){ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:GLOW,color:'#fff6e0',transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:false}));
+  s.position.set(p[0],p[1],p[2]); s.renderOrder=7; s.visible=false; o.g.add(s); return s; }
 function acLights(o){ const L=o.g.userData.lights||{}, out={};
   for(const k in LTC){ if(!L[k]) continue; const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:GLOW,color:LTC[k],transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:false}));
     sp.position.set(L[k][0],L[k][1],L[k][2]); sp.renderOrder=6; o.g.add(sp); out[k]=sp; }
-  const sp=o.g.userData.spec||{}, pool=new THREE.Mesh(POOL,new THREE.MeshBasicMaterial({map:GLOW,color:'#fff1d0',transparent:true,opacity:0.45,blending:THREE.AdditiveBlending,depthWrite:false}));
-  const len=sp.L||30; pool.scale.setScalar(Math.max(8,len*0.45)); pool.position.set(0,0.3,(L.landing?L.landing[2]:-len/2)-Math.max(12,len*0.7)); o.g.add(pool); out.pool=pool; return out; }
-function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const sz=(night?0.6:0.35)/Math.max(1,o.g.scale.x);
+  const P=lampPos(o.g.userData.spec||{}); out.P=P;
+  out.land=P.land.map(p=>lampSprite(o,p)); out.taxi=lampSprite(o,P.taxi);
+  // beams: landing lights reach far and dip slightly; the taxi light is aimed down at the taxiway ~12 fuselage radii ahead
+  const s=Math.max(0.5,P.R/2);
+  out.landB=P.land.map(p=>{ const m=beamMesh(110*s,0.22*s,7*s,2.5); m.position.set(p[0],p[1],p[2]); o.g.add(m); return m; });
+  { const th=Math.atan2(P.taxi[1],Math.max(8,P.R*14))*180/Math.PI; const m=beamMesh(Math.max(12,P.R*20),0.18*s,4.5*s,th); m.position.set(...P.taxi); o.g.add(m); out.taxiB=m; }
+  // lit patch on the ground ahead of the nose (night, on the ground): long and narrow, starting a little ahead of the nose
+  const pool=new THREE.Mesh(POOL,new THREE.MeshBasicMaterial({map:GLOW,color:'#fff1d0',transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false}));
+  pool.renderOrder=4; pool.visible=false; o.g.add(pool); out.pool=pool; return out; }
+const _lpv=new THREE.Vector3();
+function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const gs=Math.max(1,o.g.scale.x);
   // where the tower sees the aircraft from (local frame: nose is -z): lights only show in their real beam sectors
-  const lp=o.g.worldToLocal(camera.position.clone()), hl=Math.hypot(lp.x,lp.z)||1, fw=-lp.z/hl;   // fw 1 = seen from the front, -1 = from behind
+  const lp=o.g.worldToLocal(_lpv.copy(camera.position)), hl=Math.hypot(lp.x,lp.z)||1, fw=-lp.z/hl;   // fw 1 = seen from the front, -1 = from behind
   const side=k=>X[k]&&Math.sign(lp.x)===Math.sign(X[k].position.x)&&fw>-0.34;   // nav lights: own side, 0..110° from the nose
-  const on=(k,v,s)=>{ if(!X[k]) return; X[k].visible=!!v&&s>0; X[k].scale.setScalar(Math.max(0,s)*sz); };
-  const bc=t%1.1, sb=t%1.2, beam=Math.max(0,fw-0.2)/0.8;   // landing/taxi lights point forward: nothing from the side or behind
-  on('navL',(m&4)&&side('navL'),0.008); on('navR',(m&4)&&side('navR'),0.008); on('tail',(m&4)&&fw<-0.34,0.007);
-  on('beaconTop',(m&8)&&bc<0.16,0.01); on('beaconBot',(m&8)&&bc>0.55&&bc<0.71,0.01);
-  const strobe=(m&16)&&(sb<0.05||(sb>0.14&&sb<0.19)); const ss=night?0.013:0.03; on('strobeL',strobe,ss); on('strobeR',strobe,ss);   // strobes are bright enough to see in daylight
-  on('landing',m&2,(air?0.016:0.012)*beam*beam); on('taxi',(m&1)&&!(m&2),0.009*beam*beam);
-  X.pool.visible=night&&!air&&!!(m&3); }
+  // every light is a point of fixed real size that never gets smaller than a few pixels: a sharp dot on the airframe
+  // close up, a small star far away, never a glow bigger than the wing (sizes are glow diameters, ~2.5x the bright core)
+  const P=X.P, d3=lp.length()*gs||1, fw3=-lp.z/(lp.length()||1), beam=Math.max(0,fw-0.2)/0.8, vis=beam*beam;
+  const H=Math.max(200,canvas.clientHeight||800), pxA=2*Math.tan(camera.fov*Math.PI/360)/H;   // one screen pixel, as a size at distance 1
+  const lampS=(worldD,minPx)=>Math.max(worldD*gs/d3,minPx*pxA)/gs;
+  const on=(k,v,wd,px)=>{ if(!X[k]) return; X[k].visible=!!v; if(v) X[k].scale.setScalar(lampS(wd,px)); };
+  const bc=t%1.1, sb=t%1.2, nR=P.R*0.7;
+  on('navL',(m&4)&&side('navL'),nR,night?5:3); on('navR',(m&4)&&side('navR'),nR,night?5:3); on('tail',(m&4)&&fw<-0.34,nR,night?5:3);
+  on('beaconTop',(m&8)&&bc<0.16,P.R*0.8,night?6:4); on('beaconBot',(m&8)&&bc>0.55&&bc<0.71,P.R*0.8,night?6:4);
+  const strobe=(m&16)&&(sb<0.05||(sb>0.14&&sb<0.19)); on('strobeL',strobe,P.R*1.0,night?8:6); on('strobeR',strobe,P.R*1.0,night?8:6);   // strobes: brightest, still seen in daylight
+  // landing / taxi lamps in the wing roots / on the nose gear
+  const land=!!(m&2), taxi=!!(m&1)&&!land;
+  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*0.85,night?(air?9:8):(air?7:6))); s.material.opacity=Math.min(1,vis*(night?1:0.9)); } }
+  X.taxi.visible=(land||taxi)&&!air&&vis>0.01; if(X.taxi.visible){ X.taxi.scale.setScalar(lampS(P.R*0.8,night?7:5)); X.taxi.material.opacity=Math.min(1,vis*0.9); }
+  // beams: only at night, seen best from the side (from straight ahead the lamp itself is what you see, not the shaft)
+  const sideK=Math.min(1,Math.max(0,(Math.sqrt(Math.max(0,1-fw3*fw3))-0.12)/0.5)), far=Math.min(1,Math.max(0.25,1600/d3));
+  for(const b of X.landB){ b.visible=night&&land; if(b.visible) b.material.uniforms.op.value=(air?0.3:0.22)*(0.25+0.75*sideK)*far; }
+  X.taxiB.visible=night&&(land||taxi)&&!air; if(X.taxiB.visible) X.taxiB.material.uniforms.op.value=0.3*(0.3+0.7*sideK)*far;
+  // ground patch: taxi light lights the taxiway just ahead; landing lights a longer strip of runway
+  X.pool.visible=night&&!air&&(land||taxi);
+  if(X.pool.visible){ const Lz=land?P.L*1.15:P.L*0.5, Wx=land?P.R*4.2:P.R*2.6; X.pool.scale.set(Wx,1,Lz); X.pool.position.set(0,0.3,P.nose-Lz*0.8); X.pool.material.opacity=land?0.32:0.38; } }
 
 const st={ hdg:START.hdg, pitch:START.pitch, zoom:1 };
 const keys=new Set();
@@ -1056,6 +1104,7 @@ function needGLB(type){ const f=GLB_FILES[type]; if(!f||!GLB_LDR||GLB_REQ[type])
     for(const o of objs.values()) if(o.type===type) o.type='';   // rebuild aircraft already on screen with the new model
   },undefined,e=>console.warn('3D model yüklenemedi:',f[0],e&&e.message)); }
 const TRAFFIC_SCALE=2.0, VEH_SCALE=3.5, BUS_SCALE=3.0, VEHLEN={'Fire truck':12,'Police':4.6,'Ambulance':6.5,'Follow-me':5.2,'Passenger bus':13.8,'Catering truck':9};
+const NSQ=new THREE.Quaternion(), NSY=new THREE.Vector3(0,1,0);   // nose-wheel steering about the vertical
 let lastTF=0;
 const INTERP_MS=250, CLK={off:0,s:[]};
 // sender->here clock offset: the smallest delay seen in the last 20 s, followed slowly (≤2 ms per second) so the render
@@ -1109,7 +1158,7 @@ function trafficFrame(now){
         else if(dl>1.5&&W.back!=null&&(vx*Math.sin(hr)+vy*Math.cos(hr)<0)!==W.back){ o.nsw={p:N,h:o.rh,back:!W.back}; }   // a jump the other way (not a real stop-and-reverse): ignore
         else if(dl>1.5){ const dpsi=((((o.rh-W.h)%360)+540)%360-180)*Math.PI/180, f=[Math.sin(hr),Math.cos(hr)], back=vx*f[0]+vy*f[1]<0;
           const sn=Math.max(-1,Math.min(1,wb*dpsi/dl)); o.nstT=Math.max(-1.3,Math.min(1.3,(back?-1:1)*Math.asin(sn)*1.4)); o.nsw={p:N,h:o.rh,back}; }
-        o.nst=(o.nst||0)+((o.nstT||0)-(o.nst||0))*Math.min(1,dt*3); NS.rotation.y=-o.nst; } } o.g.rotation.y=-o.rh*Math.PI/180; o.g.rotation.x=a.kind==='ac'?pr:0; o.g.rotation.z=a.kind==='ac'?-o.rb*Math.PI/180:0;   // bank into air turns (right turn = right wing down)
+        o.nst=(o.nst||0)+((o.nstT||0)-(o.nst||0))*Math.min(1,dt*3); const q0=NS.userData.q0; if(q0){ NS.quaternion.fromArray(q0).multiply(NSQ.setFromAxisAngle(NSY,-o.nst)); } else NS.rotation.y=-o.nst; } } o.g.rotation.y=-o.rh*Math.PI/180; o.g.rotation.x=a.kind==='ac'?pr:0; o.g.rotation.z=a.kind==='ac'?-o.rb*Math.PI/180:0;   // bank into air turns (right turn = right wing down)
     // traffic is drawn a fixed 20% larger; zooming in or out does not change its size
     const gs=a.kind==='veh'?(a.type==='Passenger bus'?BUS_SCALE:VEH_SCALE):TRAFFIC_SCALE; o.g.scale.setScalar(gs);
     if(a.kind==='ac') tugFrame(o,a,SP,now,dt);

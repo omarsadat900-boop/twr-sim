@@ -200,9 +200,73 @@ const MODELS = (()=>{
       for(const c of g.children) if(own||c!==gr) c.visible=false;
       const m=T.clone(); applyLivery(m,type,airline,cs); m.position.set(0,own?0:fusY-R,z0); g.add(m); g.userData.glb=true;
       if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; }
-      g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); g.userData.nsteer=m.getObjectByName('nsteer'); }
+      g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); g.userData.nsteer=m.getObjectByName('nsteer');
+      const pr=[], fans=[], blur=[]; m.traverse(o=>{ if(o.name==='prop3d') pr.push(o); else if(o.name==='fan3d') fans.push(o); });
+      for(const p of pr){ const d=new THREE.Mesh(new THREE.CircleGeometry(p.userData.r,32),new THREE.MeshBasicMaterial({map:blurTex(),transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}));
+        d.position.copy(p.position); d.position.z=p.userData.zc; d.visible=false; p.parent.add(d); blur.push(d); }
+      if(pr.length){ g.userData.props=pr; g.userData.blur=blur; } g.userData.fans=fans; }
     return g;
   }
+  // ---------- engines of the glTF models (Omar 2026-12-04: engines must turn after Start-Up) ----------
+  // Measured on each model file in aircraft space (x right, y up from the wheels, z from the nose tip back), metres at length Lr.
+  // fan: [x, y, z of the intake lip, intake radius] for the right-hand engines (mirrored to the left).
+  // prop: the model's own blades are cut out of the body (triangles inside the slab z0..z1 and between radii r0..r1 of the hub)
+  //       and turned about the hub axis.
+  const ENG3D={
+    A320:{Lr:37.6,fan:[[5.76,2.35,11.41,0.93]]},  B738:{Lr:39.5,fan:[[5.21,1.94,13.71,0.88]]},
+    B763:{Lr:54.9,fan:[[7.81,1.93,19.82,1.24]]},  A310:{Lr:46.7,fan:[[7.66,2.59,12.71,1.28]]},
+    B744:{Lr:70.7,fan:[[13.62,3.09,25.49,1.26],[21.60,3.69,33.08,1.2]]},
+    A359:{Lr:66.8,fan:[[10.19,0.25,22.14,1.6]]},
+    BE40:{Lr:14.8,fan:[[1.45,1.95,8.25,0.42]]},  GLF5:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},  GLF4:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},
+    DH8D:{Lr:32.8,prop:{hub:[4.4,3.22],z0:10.8,z1:11.22,r0:0.15,r1:2.3,blades:6}},
+    C172:{Lr:8.3,prop:{hub:[0,1.32],z0:-0.2,z1:0.12,r0:0.06,r1:1.15,blades:2}},
+  };
+  // cut the propeller blades out of the model (template, aircraft space) into their own meshes, one group per hub
+  function cutProps(type,root,k){ const E=ENG3D[type]; if(!E||!E.prop) return []; const P=E.prop, f=k, hubs=P.hub[0]?[P.hub[0],-P.hub[0]]:[0];
+    const out=hubs.map(hx=>({hx:hx*f,hy:P.hub[1]*f,parts:[]})); const a=new THREE.Vector3(), b=new THREE.Vector3(), c=new THREE.Vector3(), nm=new THREE.Matrix3();
+    root.updateMatrixWorld(true);
+    root.traverse(o=>{ if(!o.isMesh) return; const g=o.geometry, pos=g.attributes.position, nor=g.attributes.normal, uv=g.attributes.uv;
+      const idx=g.index?g.index.array:null, nt=(idx?idx.length:pos.count)/3, keep=[]; let cut=0; nm.getNormalMatrix(o.matrixWorld);
+      const buf=out.map(()=>({p:[],n:[],u:[]}));
+      for(let t=0;t<nt;t++){ const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2;
+        a.fromBufferAttribute(pos,i0).applyMatrix4(o.matrixWorld); b.fromBufferAttribute(pos,i1).applyMatrix4(o.matrixWorld); c.fromBufferAttribute(pos,i2).applyMatrix4(o.matrixWorld);
+        let hit=-1;
+        for(let h=0;h<out.length&&hit<0;h++){ const H=out[h], r=v=>Math.hypot(v.x-H.hx,v.y-H.hy);
+          const zin=Math.min(a.z,b.z,c.z)>P.z0*f&&Math.max(a.z,b.z,c.z)<P.z1*f, rmax=Math.max(r(a),r(b),r(c))<P.r1*f, rc=Math.hypot((a.x+b.x+c.x)/3-H.hx,(a.y+b.y+c.y)/3-H.hy)>P.r0*f;
+          if(zin&&rmax&&rc) hit=h; }
+        if(hit<0){ keep.push(i0,i1,i2); continue; } cut++; const B=buf[hit], H=out[hit];
+        for(const [v,i] of [[a,i0],[b,i1],[c,i2]]){ B.p.push(v.x-H.hx,v.y-H.hy,v.z);
+          if(nor){ const n=new THREE.Vector3().fromBufferAttribute(nor,i).applyMatrix3(nm).normalize(); B.n.push(n.x,n.y,n.z); }
+          if(uv) B.u.push(uv.getX(i),uv.getY(i)); } }
+      if(!cut) return;
+      g.setIndex(keep);
+      buf.forEach((B,h)=>{ if(!B.p.length) return; const ng=new THREE.BufferGeometry(); ng.setAttribute('position',new THREE.Float32BufferAttribute(B.p,3));
+        if(B.n.length) ng.setAttribute('normal',new THREE.Float32BufferAttribute(B.n,3)); else ng.computeVertexNormals();
+        if(B.u.length) ng.setAttribute('uv',new THREE.Float32BufferAttribute(B.u,2));
+        out[h].parts.push(new THREE.Mesh(ng,o.material)); }); });
+    return out.filter(H=>H.parts.length).map(H=>{ const grp=new THREE.Group(); grp.name='prop3d'; H.parts.forEach(m=>grp.add(m)); grp.position.set(H.hx,H.hy,0); grp.userData.r=P.r1*f; grp.userData.zc=(P.z0+P.z1)/2*f; grp.userData.blades=P.blades; return grp; }); }
+  // turbofan face: dark fan blades with light leading edges, and a spinner with the white spiral mark, both turning
+  let FANTEX=null, SPINTEX=null;
+  function fanTex(){ if(FANTEX) return FANTEX; const c=document.createElement('canvas'); c.width=c.height=256; const x=c.getContext('2d'), R=128;
+    x.fillStyle='#15191d'; x.beginPath(); x.arc(R,R,R,0,7); x.fill();
+    for(let i=0;i<18;i++){ const a=i*Math.PI*2/18; x.save(); x.translate(R,R); x.rotate(a);
+      x.fillStyle='#8a939c'; x.beginPath(); x.moveTo(0,0); x.quadraticCurveTo(R*0.55,-R*0.08,R*0.98,-R*0.02); x.lineTo(R*0.98,R*0.1); x.quadraticCurveTo(R*0.5,R*0.1,0,0); x.fill();
+      x.fillStyle='#c9d0d6'; x.fillRect(R*0.3,-R*0.03,R*0.68,R*0.035); x.restore(); }
+    x.strokeStyle='#30363c'; x.lineWidth=6; x.beginPath(); x.arc(R,R,R-3,0,7); x.stroke();
+    FANTEX=new THREE.CanvasTexture(c); return FANTEX; }
+  function spinTex(){ if(SPINTEX) return SPINTEX; const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d');
+    x.fillStyle='#3a4047'; x.fillRect(0,0,128,128); x.strokeStyle='#ffffff'; x.lineWidth=22; x.lineCap='butt';   // one white stripe that wraps once round the cone: the spiral mark
+    for(const o of [-128,0,128]){ x.beginPath(); x.moveTo(o,128); x.lineTo(o+128,0); x.stroke(); }
+    SPINTEX=new THREE.CanvasTexture(c); return SPINTEX; }
+  const FANMAT={};
+  function fanFace(r){ const g=new THREE.Group(); g.name='fan3d';
+    if(!FANMAT.f){ FANMAT.f=new THREE.MeshBasicMaterial({map:fanTex(),side:THREE.DoubleSide}); FANMAT.s=new THREE.MeshLambertMaterial({map:spinTex(),side:THREE.DoubleSide}); }
+    const d=new THREE.Mesh(new THREE.CircleGeometry(r*0.9,28),FANMAT.f); d.rotation.y=Math.PI; g.add(d);
+    const sp=new THREE.Mesh(new THREE.ConeGeometry(r*0.3,r*0.55,18,1,true),FANMAT.s); sp.rotation.x=-Math.PI/2; sp.position.z=-r*0.27; g.add(sp);
+    g.userData.fan=true; return g; }
+  // propeller blur disc: faint, grows with speed so a turning propeller reads from the tower
+  let BLURTEX=null; function blurTex(){ if(BLURTEX) return BLURTEX; const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d'), gr=x.createRadialGradient(64,64,6,64,64,64);
+    gr.addColorStop(0,'rgba(40,44,48,0.9)'); gr.addColorStop(0.75,'rgba(40,44,48,0.55)'); gr.addColorStop(0.93,'rgba(230,230,230,0.6)'); gr.addColorStop(1,'rgba(40,44,48,0)'); x.fillStyle=gr; x.fillRect(0,0,128,128); BLURTEX=new THREE.CanvasTexture(c); return BLURTEX; }
   // ---------- glTF models of the real types ----------
   // GLB[type] = template group: nose at z=0 pointing -Z, belly (lowest fuselage point) at y=0, centred on x, length = spec L.
   const GLB={};
@@ -221,9 +285,10 @@ const MODELS = (()=>{
     // nose-wheel steering: the forward wheels go under one pivot at their middle, turned about the vertical (tower: o.g.userData.nsteer)
     { const nw=wl.filter(w=>{ const b=new THREE.Box3().setFromObject(w); return (b.min.z+b.max.z)/2-box.min.z<len*0.3; });
       if(nw.length&&nw.length<wl.length){ const par=nw[0].parent, c=new THREE.Vector3(); for(const w of nw){ const b=new THREE.Box3().setFromObject(w); c.add(b.getCenter(new THREE.Vector3())); }
-        c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.updateMatrixWorld(true);
+        c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.userData.q0=st.quaternion.toArray(); st.updateMatrixWorld(true);   // q0: rest pose; steering is applied on top of it (Omar 2026-12-04: the wheel sat 90° off because it was overwritten)
         for(const w of nw) st.attach(w); } }
     const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
+    const props3d=ENG3D[type]?cutProps(type,piv,s.L/ENG3D[type].Lr):[];
     root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
       if(old.map&&recolor&&old.map.image&&!old.map.__rc){ old.map.__rc=1;   // pixel recolour of the model's own paint (e.g. green -> Boeing blue)
         const im=old.map.image, c=document.createElement('canvas'); c.width=im.width; c.height=im.height; const x=c.getContext('2d'); x.drawImage(im,0,0);
@@ -231,7 +296,10 @@ const MODELS = (()=>{
       if(old.map) old.map.encoding=THREE.LinearEncoding;   // same colour handling as the canvas-painted textures
       o.material=new THREE.MeshLambertMaterial({map:old.map||null,color:old.map?'#ffffff':old.color,side:THREE.DoubleSide,alphaTest:old.alphaTest||0,transparent:!!old.transparent,opacity:old.opacity}); });
     const t=new THREE.Group(); t.add(piv); t.userData.hasGear=hasGear; t.userData.wheels=wheels.map(w=>({name:w.name,r:w.r*k})); GLB[type]=t;
-    t.updateMatrixWorld(true); t.userData.liv=livBake(t,s.L); }
+    t.updateMatrixWorld(true); t.userData.liv=livBake(t,s.L);
+    for(const p of props3d) t.add(p);   // after livBake: the blades take no airline paint
+    if(ENG3D[type]&&ENG3D[type].fan){ const f=s.L/ENG3D[type].Lr; for(const [x,y,z,r] of ENG3D[type].fan) for(const sd of [-1,1]){
+      const F=fanFace(r*f); F.position.set(sd*x*f,y*f,(z+r*0.35)*f); t.add(F); } } }
   // ---------- airline liveries on the glTF models ----------
   // Every vertex gets its position in aircraft space (x right, y up from the belly/wheels, z from the nose tip back to L).
   // A side-view livery canvas is projected on the fuselage and the fin in the shader: paint covers the model's light paint
@@ -463,7 +531,13 @@ const MODELS = (()=>{
   function animate(g,t,state){
     const u=g.userData; if(!u) return;
     (u.flashers||[]).forEach(f=>{ const on=((t*f.rate+f.ph)%1)<0.45; f.m.material=on?f.on:f.off; if(f.sp) f.sp.visible=on; });
-    if(u.props&&u.props.length){ const sp=state&&state.eng?(state.ias>5?40:25):0; u.props.forEach(p=>p.rotation.z+=sp*0.016); }
+    // engines: spool up after Start-Up (~4 s), run down after Switch Off (~8 s); speed in rad/s, time-based so any frame rate turns the same
+    const dt=u.lastT==null?0:Math.max(0,Math.min(0.1,t-u.lastT)); u.lastT=t;
+    const on=!!(state&&state.eng); u.spool=Math.max(0,Math.min(1,(u.spool||0)+(on?dt/4:-dt/8)));
+    const run=u.spool*(state&&state.ias>5?1:0.8);
+    if(u.props&&u.props.length) u.props.forEach(p=>p.rotation.z+=run*(p.userData.blades===2?24:20)*dt);
+    if(u.fans&&u.fans.length) u.fans.forEach(f=>f.rotation.z+=run*8*dt);
+    if(u.blur) u.blur.forEach(b=>{ b.visible=u.spool>0.15; b.material.opacity=0.28*u.spool; });
   }
   return { _GLB:GLB, aircraft, vehicle, tug, animate, useGLB, useVehGLB, hasVehGLB:t=>!!VGLB[t], hasGLB:t=>!!GLB[t], SPEC:S, VTYPE };
 })();
