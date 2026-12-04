@@ -663,7 +663,7 @@ function nav(a,dt){
   a.glide=null; a.forceTurn=0;
   switch(a.nav){
     case 'hdg': break;
-    case 'orbit': { const O=a.orbit; a.forceTurn=O.dir; if(a.spdSet!=null) a.tgt.spd=a.spdSet; O.left-=Math.abs(a.turn||0)*dt; a.tgt.hdg=norm360(a.hdg+O.dir*90);
+    case 'orbit': { const O=a.orbit; a.forceTurn=O.dir; a.tgt.spd=a.spdSet!=null?a.spdSet:a.perf.vref; O.left-=Math.abs(a.turn||0)*dt; a.tgt.hdg=norm360(a.hdg+O.dir*90);
       if(O.left<=0){ endOrbit(a); renderStrips(); renderFMS(); } break; }
     case 'hold': { const H=a.hold; H.t+=dt;
       if(H.ph===0){ a.forceTurn=1; a.tgt.hdg=norm360(a.hdg+90); if(Math.abs(norm180(a.hdg-(H.inb+180)))<4){H.ph=1;H.t=0;} }
@@ -734,9 +734,9 @@ function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,a
   const [a0,a1]=ctrSpan(E,hand,D.W);
   return { dep:[P(0,0),P(a1,0)], cw:[P(a1,0),P(a1,D.W)], dw:[P(a1,D.W),P(a0,D.W)], base:[P(a0,D.W),P(a0,0)], fin:[P(a0,0),P(0,0)] }; }
 function flyLine(a,P0,h){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1]; a.tgt.hdg=norm360(h-clamp(e*0.04,-35,35)); return e; }
-// orbit (Omar 2026-12-02): standard rate, 360° in 2 minutes, so ATC can follow it. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
+// orbit (Omar 2026-12-04): tight 360 at Vref (or the typed speed), ~30° bank capped at 3-5°/s (72-120 s), so many aircraft fit in the pattern. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
 const isShort=a=>(a.nav==='circuit'&&a.cir&&(a.cir.short||(a.cir.steep&&a.cir.leg==='finalturn')))||(a.nav==='app'&&a.app&&(a.app.short||(a.app.steep&&!a.app.est)));
-function turnRate(a){ const r=a.perf.rate||3; return a.nav==="orbit"?3:isShort(a)?clamp(930/Math.max(60,a.ias),r,7):r; }
+function turnRate(a){ const r=a.perf.rate||3; return a.nav==="orbit"?clamp(630/Math.max(60,a.ias),3,5):isShort(a)?clamp(930/Math.max(60,a.ias),r,7):r; }
 const turnLead=a=>{ const v=(a.gs||a.ias)*KT, w=turnRate(a)*D2R; return v/w; };
 // fly toward a straight line through P0 with heading h, cutting in at most maxCut degrees and easing onto it (no overshoot)
 function interceptLine(a,P0,h,maxCut){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1], k=maxCut/Math.max(300,1.4*turnLead(a));
@@ -797,10 +797,10 @@ function circuit(a,dt){
 // orbit anywhere (Omar): remember what the aircraft was doing and pick it up again after the 360.
 // In the circuit it turns away from the runway (left-hand circuit: right orbit, right-hand: left orbit), so it never orbits over the runway.
 function startOrbit(a){ const dir=a.nav==='circuit'&&a.cir?(a.cir.hand==='L'?1:-1):1;
-  a.orbit={dir,left:360,st:{nav:a.nav==='orbit'?'hdg':a.nav,cir:a.cir,app:a.app,si:a.si,dct:a.dct,hold:a.hold,hdg:a.tgt.hdg,turnDir:a.turnDir}};
+  a.orbit={dir,left:360,st:{nav:a.nav==='orbit'?'hdg':a.nav,cir:a.cir,app:a.app,si:a.si,dct:a.dct,hold:a.hold,hdg:a.tgt.hdg,turnDir:a.turnDir,spd:a.tgt.spd}};
   a.nav='orbit'; a.status=`Orbit (${dir>0?'sağ':'sol'} 360)`; }
 function endOrbit(a){ const s=a.orbit.st; a.orbit=null; a.forceTurn=0;
-  a.nav=s.nav; a.cir=s.cir; a.app=s.app; a.si=s.si; a.dct=s.dct; a.hold=s.hold; a.tgt.hdg=s.hdg; a.turnDir=s.turnDir;
+  a.nav=s.nav; a.cir=s.cir; a.app=s.app; a.si=s.si; a.dct=s.dct; a.hold=s.hold; a.tgt.hdg=s.hdg; a.turnDir=s.turnDir; if(a.spdSet==null) a.tgt.spd=s.spd;
   if(a.nav==='circuit'&&a.cir){ const C=a.cir;
     // back onto the downwind it left (the 90° join is re-planned from where it is now)
     if(C.leg==='downwind'||C.leg==='join'||(C.leg==='entry'&&C.e&&C.e.ph!=='pos')){ C.leg='join'; C.e=null; }
