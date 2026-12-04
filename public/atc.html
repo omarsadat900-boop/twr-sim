@@ -5391,22 +5391,23 @@ function acLights(o){ const L=o.g.userData.lights||{}, out={};
   const pool=new THREE.Mesh(POOL,new THREE.MeshBasicMaterial({map:GLOW,color:'#fff1d0',transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false}));
   pool.renderOrder=4; pool.visible=false; o.g.add(pool); out.pool=pool; return out; }
 const _lpv=new THREE.Vector3();
-function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const gs=Math.max(1,o.g.scale.x), sz=(night?0.6:0.35)/gs;
+function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const gs=Math.max(1,o.g.scale.x);
   // where the tower sees the aircraft from (local frame: nose is -z): lights only show in their real beam sectors
   const lp=o.g.worldToLocal(_lpv.copy(camera.position)), hl=Math.hypot(lp.x,lp.z)||1, fw=-lp.z/hl;   // fw 1 = seen from the front, -1 = from behind
   const side=k=>X[k]&&Math.sign(lp.x)===Math.sign(X[k].position.x)&&fw>-0.34;   // nav lights: own side, 0..110° from the nose
-  const on=(k,v,s)=>{ if(!X[k]) return; X[k].visible=!!v&&s>0; X[k].scale.setScalar(Math.max(0,s)*sz); };
-  const bc=t%1.1, sb=t%1.2;
-  on('navL',(m&4)&&side('navL'),0.008); on('navR',(m&4)&&side('navR'),0.008); on('tail',(m&4)&&fw<-0.34,0.007);
-  on('beaconTop',(m&8)&&bc<0.16,0.01); on('beaconBot',(m&8)&&bc>0.55&&bc<0.71,0.01);
-  const strobe=(m&16)&&(sb<0.05||(sb>0.14&&sb<0.19)); const ss=night?0.013:0.03; on('strobeL',strobe,ss); on('strobeR',strobe,ss);   // strobes are bright enough to see in daylight
-  // landing / taxi lamps: a point of light of fixed real size (≈0.9 fuselage radius) that never gets smaller than a few
-  // pixels, so it stays a sharp dot on the wing root / nose gear close up and is still seen as a bright star far away
+  // every light is a point of fixed real size that never gets smaller than a few pixels: a sharp dot on the airframe
+  // close up, a small star far away, never a glow bigger than the wing (sizes are glow diameters, ~2.5x the bright core)
   const P=X.P, d3=lp.length()*gs||1, fw3=-lp.z/(lp.length()||1), beam=Math.max(0,fw-0.2)/0.8, vis=beam*beam;
   const H=Math.max(200,canvas.clientHeight||800), pxA=2*Math.tan(camera.fov*Math.PI/360)/H;   // one screen pixel, as a size at distance 1
   const lampS=(worldD,minPx)=>Math.max(worldD*gs/d3,minPx*pxA)/gs;
+  const on=(k,v,wd,px)=>{ if(!X[k]) return; X[k].visible=!!v; if(v) X[k].scale.setScalar(lampS(wd,px)); };
+  const bc=t%1.1, sb=t%1.2, nR=P.R*0.7;
+  on('navL',(m&4)&&side('navL'),nR,night?5:3); on('navR',(m&4)&&side('navR'),nR,night?5:3); on('tail',(m&4)&&fw<-0.34,nR,night?5:3);
+  on('beaconTop',(m&8)&&bc<0.16,P.R*0.8,night?6:4); on('beaconBot',(m&8)&&bc>0.55&&bc<0.71,P.R*0.8,night?6:4);
+  const strobe=(m&16)&&(sb<0.05||(sb>0.14&&sb<0.19)); on('strobeL',strobe,P.R*1.0,night?8:6); on('strobeR',strobe,P.R*1.0,night?8:6);   // strobes: brightest, still seen in daylight
+  // landing / taxi lamps in the wing roots / on the nose gear
   const land=!!(m&2), taxi=!!(m&1)&&!land;
-  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*0.85,night?(air?11:9):(air?8:6))); s.material.opacity=Math.min(1,vis*(night?1:0.9)); } }
+  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*0.85,night?(air?9:8):(air?7:6))); s.material.opacity=Math.min(1,vis*(night?1:0.9)); } }
   X.taxi.visible=(land||taxi)&&!air&&vis>0.01; if(X.taxi.visible){ X.taxi.scale.setScalar(lampS(P.R*0.8,night?7:5)); X.taxi.material.opacity=Math.min(1,vis*0.9); }
   // beams: only at night, seen best from the side (from straight ahead the lamp itself is what you see, not the shaft)
   const sideK=Math.min(1,Math.max(0,(Math.sqrt(Math.max(0,1-fw3*fw3))-0.12)/0.5)), far=Math.min(1,Math.max(0.25,1600/d3));
