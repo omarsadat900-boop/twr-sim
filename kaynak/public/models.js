@@ -221,7 +221,7 @@ const MODELS = (()=>{
     // nose-wheel steering: the forward wheels go under one pivot at their middle, turned about the vertical (tower: o.g.userData.nsteer)
     { const nw=wl.filter(w=>{ const b=new THREE.Box3().setFromObject(w); return (b.min.z+b.max.z)/2-box.min.z<len*0.3; });
       if(nw.length&&nw.length<wl.length){ const par=nw[0].parent, c=new THREE.Vector3(); for(const w of nw){ const b=new THREE.Box3().setFromObject(w); c.add(b.getCenter(new THREE.Vector3())); }
-        c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.updateMatrixWorld(true);
+        c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.userData.q0=st.quaternion.toArray(); st.updateMatrixWorld(true);   // q0: rest pose; steering is applied on top of it (Omar 2026-12-04: the wheel sat 90° off because it was overwritten)
         for(const w of nw) st.attach(w); } }
     const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
     root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
