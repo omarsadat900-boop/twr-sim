@@ -5247,7 +5247,7 @@ window.__pbbs=PBBS;
 function pbbFrame(dt){ const k=1-Math.exp(-dt*0.5);
   for(const B of PBBS){ let goal=B.park, gh=B.deck, docked=false;
     // an aircraft standing on this stand (nose wheel within 4 m of the stop mark, nose toward the terminal, not moving, no pushback tug)
-    objs.forEach(o=>{ if(o.kind!=='ac'||!o.r||o.tug) return; if(Math.abs(((o.rh-B.hdg)%360+540)%360-180)>10) return;
+    objs.forEach(o=>{ if(o.kind!=='ac'||!o.r||o.tug||o.eng||o.su) return;   /* docks only once the engines are off; pulls back on Start-Up */ if(Math.abs(((o.rh-B.hdg)%360+540)%360-180)>10) return;
       if(o.buf&&o.buf.length){ const v=o.buf[o.buf.length-1].v; if(v&&Math.hypot(v[0],v[1])>0.3) return; }
       const S=(MODELS.SPEC&&MODELS.SPEC[o.type])||{L:38,R:2,gear:{h:2.6,nose:5}}, h=o.rh*Math.PI/180, no=S.L/2-(S.gear.nose||5), nw=[o.r[0]+Math.sin(h)*no,o.r[1]+Math.cos(h)*no];
       if(Math.hypot(nw[0]-B.xy[0],nw[1]-B.xy[1])>4) return;
@@ -5517,7 +5517,7 @@ function trafficFrame(now){
   const wall=performance.timeOrigin+now;   // wall-clock time of this frame
   for(const a of best.values()){
     seen.add(a.id); let o=objs.get(a.id);
-    if(!o||o.type!==a.type){ if(o){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); } if(a.kind!=='veh') needGLB(a.type); else needVehGLB(a.type); o={g:a.kind==='veh'?MODELS.vehicle(a.type):MODELS.aircraft(a.type,a.airline,a.cs),buf:[],type:a.type}; scene.add(o.g); objs.set(a.id,o); if(a.kind==='ac') o.lt=acLights(o); }
+    if(!o||o.type!==a.type){ const old=o; if(o){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); if(o.type!=='') gseClear(o); } if(a.kind!=='veh') needGLB(a.type); else needVehGLB(a.type); o={g:a.kind==='veh'?MODELS.vehicle(a.type):MODELS.aircraft(a.type,a.airline,a.cs),buf:[],type:a.type}; scene.add(o.g); objs.set(a.id,o); if(a.kind==='ac') o.lt=acLights(o); if(old&&old.type===''){ o.svc=old.svc; o.engSeen=old.engSeen; } }   /* a model swap keeps the ground vehicles */
     const ts=a.ts||null, key=ts||(a.pos[0]+','+a.pos[1]+','+a.hdg+','+a.alt);
     if(o.key!==key){ o.key=key; const sts=ts||wall; clkSample(wall-sts);
       const s={ts:sts,p:a.pos.slice(),alt:a.alt,h:a.hdg,v:a.v||[0,0],vz:a.vz||0}, L=o.buf[o.buf.length-1];
@@ -5559,10 +5559,105 @@ function trafficFrame(now){
         o.nst=(o.nst||0)+((o.nstT||0)-(o.nst||0))*Math.min(1,dt*3); const q0=NS.userData.q0; if(q0){ NS.quaternion.fromArray(q0).multiply(NSQ.setFromAxisAngle(NSY,-o.nst)); } else NS.rotation.y=-o.nst; } } o.g.rotation.y=-o.rh*Math.PI/180; o.g.rotation.x=a.kind==='ac'?pr:0; o.g.rotation.z=a.kind==='ac'?-o.rb*Math.PI/180:0;   // bank into air turns (right turn = right wing down)
     // traffic is drawn a fixed 20% larger; zooming in or out does not change its size
     const gs=a.kind==='veh'?(a.type==='Passenger bus'?BUS_SCALE:VEH_SCALE):TRAFFIC_SCALE; o.g.scale.setScalar(gs);
-    if(a.kind==='ac') tugFrame(o,a,SP,now,dt);
+    if(a.kind==='ac'){ tugFrame(o,a,SP,now,dt); svcFrame(o,a,SP,dt); } o.eng=a.kind==='ac'&&a.eng!==false; o.su=!!a.su;
     if(a.kind==='veh') for(const f of (o.g.userData.flashers||[])) if(f.sp){ const k=0.04/gs/Math.sqrt(st.zoom); f.sp.scale.set(k,k,1); }
   }
-  objs.forEach((o,id)=>{ if(!seen.has(id)){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); objs.delete(id); } });
+  objs.forEach((o,id)=>{ if(!seen.has(id)){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); gseClear(o); objs.delete(id); } });
+}
+// ---------- ground service vehicles round a parked aircraft (turnaround) ----------
+// When an aircraft stands on a stand with its engines off, the ground vehicles for its size come and take their places:
+// passenger stairs + buses (not at a jet-bridge stand: there the bridge docks), fuel truck under the right wing, catering
+// truck at the rear right door, cargo loaders at the holds with baggage trains beside them. A C172 gets none, a business jet
+// only fuel. An aircraft already parked when the tower sees it has them in place; after an arrival's Switch Off they drive in.
+// On Start-Up (a.su from the pilot screen; the engines run 3 s later) they back off, drive away toward the head of the stand,
+// stop there and fade out. Real models from FlightGear (GPL), see public/models3d/CREDITS.md. Drawn at TRAFFIC_SCALE like the aircraft.
+const GSE_FILES={ bus:['bus.glb',180,12], fuel:['gse_fuel.glb',69.8], cater:['gse_catering.glb',180], loader:['gse_loader.glb',180],
+  tractor:['gse_tractor.glb',90], cart:['gse_cart.glb',240.8], uld:['gse_uld.glb',245.9], stairs:['gse_stairs.glb',-90] }, GSE_T={}, GSE_REQ={};
+const GSE_KINDS=['bus','fuel','cater','loader','bag','stairs'];
+// a template: front toward -z, centred, wheels on the ground, in metres (the bus is scaled to 12 m)
+function gsePrep(root,yaw,len){ const piv=new THREE.Group(); piv.add(root); piv.rotation.y=yaw*Math.PI/180; piv.updateMatrixWorld(true);
+  let box=new THREE.Box3().setFromObject(piv); const k0=len?len/(box.max.z-box.min.z):1;
+  piv.scale.setScalar(k0); piv.position.set(-(box.min.x+box.max.x)/2*k0,-box.min.y*k0,-(box.min.z+box.max.z)/2*k0);
+  root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material; if(old.map) old.map.encoding=THREE.LinearEncoding;
+    o.material=new THREE.MeshLambertMaterial({map:old.map||null,color:old.map?'#ffffff':old.color,side:THREE.DoubleSide,alphaTest:old.alphaTest||0}); });
+  const t=new THREE.Group(); t.add(piv); t.updateMatrixWorld(true); box=new THREE.Box3().setFromObject(t);
+  t.userData={len:box.max.z-box.min.z,wid:box.max.x-box.min.x}; return t; }
+// baggage train = tractor + two baggage carts + a container dolly, each hitched 0.7 m behind the one in front
+function gseTrain(){ const g=new THREE.Group(); let z=0;
+  for(const k of ['tractor','cart','cart','uld']){ const p=GSE_T[k].clone(), l=GSE_T[k].userData.len; p.position.z=z+l/2; z+=l+0.7; g.add(p); }
+  g.children.forEach(c=>c.position.z-=z/2); const t=new THREE.Group(); t.add(g); t.userData={len:z-0.7,wid:2}; return t; }
+function gseNeed(k){ if(k==='bag'){ ['tractor','cart','uld'].forEach(gseNeed); if(!GSE_T.bag&&GSE_T.tractor&&GSE_T.cart&&GSE_T.uld) GSE_T.bag=gseTrain(); return; }
+  if(GSE_T[k]||GSE_REQ[k]||!GLB_LDR) return; GSE_REQ[k]=1; const f=GSE_FILES[k];
+  GLB_LDR.load('models3d/'+f[0],gl=>{ GSE_T[k]=gsePrep(gl.scene,f[1],f[2]); },undefined,e=>console.warn('3D model yüklenemedi:',f[0],e&&e.message)); }
+function gseClass(t){ return t==='C172'?null:(t==='BE40'||t==='GLF4'||t==='GLF5')?'biz':t==='DH8D'?'prop':(t==='B738'||t==='A320')?'narrow':MODELS.SPEC[t]?'wide':null; }
+// layout in the aircraft's own frame: f = metres aft of the nose tip, s = metres to the right of the centreline,
+// r = vehicle heading relative to the aircraft (0 = same way as the nose, +90 = facing right). face: front touches the aircraft.
+function gsePlan(type,bridge){ const S=MODELS.SPEC[type], c=gseClass(type); if(!S||!c) return [];
+  const L=S.L, R=S.R, W=S.wing, hs=W.span/2, door=Math.max(2.5,L*0.12), le=s=>W.zw+W.sw*Math.min(1,Math.abs(s)/hs), len=k=>GSE_T[k].userData.len;
+  const P=[], add=(k,f,s,r,o)=>P.push(Object.assign({k,f,s,r},o||{}));
+  const side=(k,f,sd,gap,o)=>add(k,f,sd*(R+len(k)*((o&&o.sc)||1)/2+gap),sd>0?-90:90,Object.assign({face:1},o));   // nose of the vehicle against the fuselage
+  const eo=S.eng.type==='fan'?Math.max(...S.eng.x):S.eng.type==='prop'?S.eng.x:hs*0.45;   // outermost engine (or a point under the wing)
+  const fuel=sd=>{ const s=sd*(eo+(c==='biz'?2.5:4.5)); add('fuel',le(s)-len('fuel')/2-1,s,0,{d:2.5}); };
+  const sill=(S.gear.h||2)+R*0.5, sk=Math.max(0.85,Math.min(1.35,sill/4));
+  if(c==='biz'){ fuel(1); return P; }
+  if(c==='prop'){ if(!bridge) add('bus',door+8,-(R+12),0,{d:0});
+    fuel(1); side('cater',L*0.84,1,0.5,{d:3}); add('bag',L*0.8+3,-(R+5),0,{d:4}); return P; }
+  if(!bridge){ side('stairs',door+0.6,-1,0.2,{d:0,sc:sk}); side('stairs',L*0.84,-1,0.2,{d:1.2,sc:sk});
+    add('bus',door+7,-(R+12),0,{d:0.6}); if(c==='wide') add('bus',door+22,-(R+12),0,{d:2.2}); }
+  fuel(1); if(c==='wide') fuel(-1);
+  side('cater',L*0.84,1,0.5,{d:3.5});
+  const ld=(f,r)=>{ const l=len('loader')/2, a=r*Math.PI/180, df=-Math.cos(a), ds=Math.sin(a); add('loader',f-df*l,R+0.3-ds*l,r,{face:1,d:1.5}); };
+  ld(L*0.3,-150); ld(L*0.68,-30);
+  { const s=eo+8.5; add('bag',le(s)-len('bag')/2-1.5,s,0,{d:4.5}); }
+  add('bag',L*0.68+12,R+9,0,{d:5.5});
+  return P; }
+// world position of an aircraft-frame point (aircraft drawn ks times larger, anchored on the nose wheel)
+function gseW(A,f,s){ return [A.nw[0]+A.u[0]*A.ks*(A.nose-f)+A.u[1]*A.ks*s, A.nw[1]+A.u[1]*A.ks*(A.nose-f)-A.u[0]*A.ks*s]; }
+function gseBez(p0,p1,p2,p3,t){ const m=1-t, a=m*m*m, b=3*m*m*t, c=3*m*t*t, d=t*t*t; return [a*p0[0]+b*p1[0]+c*p2[0]+d*p3[0],a*p0[1]+b*p1[1]+c*p2[1]+d*p3[1]]; }
+function gseStand(nw,h){ let best=null, bd=8; for(const s of DATA.stands){ const d=Math.hypot(s.xy[0]-nw[0],s.xy[1]-nw[1]); if(d<bd){ bd=d; best=s; } }
+  if(best&&best.hdg!=null&&Math.abs(((h-best.hdg)%360+540)%360-180)>40) return null; return best; }
+function gseLanes(P){ for(const sd of [-1,1]) P.filter(p=>(p.s>=0?1:-1)===sd).sort((a,b)=>a.f-b.f).forEach((p,i)=>p.ix=i); return P; }
+function gseClear(o){ if(!o.svc) return; for(const v of o.svc.v) scene.remove(v.g); o.svc=null; }
+const GSE_IN=6, GSE_BACK=0.9, GSE_OUT=3.4, GSE_FADE=1.6;
+function gseFade(v,a){ if(v.alpha===a) return; v.alpha=a; v.g.visible=a>0.01; v.g.traverse(m=>{ if(!m.isMesh) return;
+  if(!m.userData.own){ m.material=m.material.clone(); m.userData.own=1; } m.material.transparent=a<0.999; m.material.opacity=a; m.material.depthWrite=a>0.5; }); }
+// each vehicle drives one fixed path: spot -> (backed off) -> curve out past the wingtip -> stop at the head of the stand
+function gseRoute(A,p){ const L=A.L, sd=p.s>=0?1:-1, a=p.r*Math.PI/180, df=-Math.cos(a), ds=Math.sin(a);
+  const spot=[p.f,p.s], back=p.face?[p.f-df*4,p.s-ds*4]:spot, so=sd*(A.hs+6+(p.ix||0)*5), fe=Math.min(p.f-L*0.45,-2);   /* each one has its own lane, so they stop side by side */
+  const P=[back,[back[0],back[1]+(so-back[1])*0.7],[fe+L*0.2,so],[fe,so+sd*6]].map(q=>gseW(A,q[0],q[1]));
+  return {spot:gseW(A,spot[0],spot[1]),yaw:A.h+p.r,bez:P}; }
+function gsePose(v,A,t,dir){   // t: 0..1 along the whole route from the spot to the end (dir -1 = coming in)
+  const R=v.route, bf=v.p.face?0.2:0;
+  if(t<=bf&&bf>0){ const q=t/bf, b=R.bez[0]; return {x:R.spot[0]+(b[0]-R.spot[0])*q,y:R.spot[1]+(b[1]-R.spot[1])*q,yaw:R.yaw}; }
+  const q=bf?(t-bf)/(1-bf):t, p=gseBez(...R.bez,q), p2=gseBez(...R.bez,Math.min(1,q+0.02)), p1=gseBez(...R.bez,Math.max(0,q-0.02));
+  let yaw=Math.atan2(p2[0]-p1[0],p2[1]-p1[1])*180/Math.PI+(dir<0?180:0);   /* coming in, it drives the curve the other way */
+  if(q<0.12){ const d=((((yaw-R.yaw)%360)+540)%360-180); yaw=R.yaw+d*q/0.12; }   // turn from the parked heading into the curve
+  return {x:p[0],y:p[1],yaw}; }
+function svcFrame(o,a,SP,dt){
+  if(a.eng||a.su||a.air) o.engSeen=1;
+  const want=!!(a.kind==='ac'&&!a.air&&!a.eng&&!a.su&&!a.deco&&!o.tug&&SP&&SP.gear&&SP.wing&&gseClass(a.type));
+  if(want) for(const k of GSE_KINDS) gseNeed(k);
+  let v0=0; if(o.buf&&o.buf.length){ const v=o.buf[o.buf.length-1].v; v0=v?Math.hypot(v[0],v[1]):0; }
+  const ks=o.g.scale.x||1, hr=o.rh*Math.PI/180, u=[Math.sin(hr),Math.cos(hr)], nl=SP&&SP.gear?SP.L/2-SP.gear.nose:10, nw=[o.r[0]+u[0]*nl,o.r[1]+u[1]*nl];
+  let S=o.svc;
+  // leave: Start-Up, the aircraft moved, or anything else that ends the turnaround
+  if(S&&S.ph!=='out'&&(!want||Math.hypot(nw[0]-S.A.nw[0],nw[1]-S.A.nw[1])>2||v0>0.5)){ S.ph='out'; S.t=0; for(const v of S.v){ v.t0=v.tt||0; v.alpha0=v.alpha; } }
+  if(!S&&want&&v0<0.3&&GSE_KINDS.every(k=>GSE_T[k])){ const st=gseStand(nw,o.rh); if(st){
+      const bridge=PBBS.some(B=>B.id===st.id&&Math.abs(((o.rh-B.hdg)%360+540)%360-180)<=10);
+      const A={nw,u,h:o.rh,ks,nose:SP.gear.nose||5,L:SP.L,hs:SP.wing.span/2}, drive=!!o.engSeen;   // after a Switch Off they drive in; parked from the start: already there
+      S=o.svc={A,ph:drive?'in':'on',t:drive?-2.5:0,v:gseLanes(gsePlan(a.type,bridge)).map(p=>{ const g=GSE_T[p.k].clone(); g.scale.setScalar(ks*(p.sc||1)); scene.add(g);
+        return {p,g,route:gseRoute(A,p),alpha:1,tt:drive?1:0}; })};
+      S.dmax=Math.max(0,...S.v.map(v=>v.p.d||0)); } }
+  if(!S) return;
+  S.t+=dt;
+  for(const v of S.v){ let al=1;
+    if(S.ph==='in'){ const T=S.t-(v.p.d||0), q=Math.max(0,Math.min(1,T/GSE_IN)); v.tt=(1-q)*(1-q); al=T<0?0:Math.min(1,T/0.8); }   // fast far out, slow at the aircraft
+    else if(S.ph==='out'){ const q=Math.max(0,Math.min(1,S.t/GSE_OUT)); v.tt=v.t0+(1-v.t0)*q*q*(3-2*q); al=Math.min(v.alpha0==null?1:v.alpha0,1-Math.max(0,Math.min(1,(S.t-GSE_OUT)/GSE_FADE))); }   // drive off, stop, then fade
+    else v.tt=0;
+    const R=v.route, pose=v.tt<=0?{x:R.spot[0],y:R.spot[1],yaw:R.yaw}:gsePose(v,S.A,v.tt,S.ph==='in'?-1:1);
+    v.g.position.set(pose.x,0,-pose.y); v.g.rotation.y=-pose.yaw*Math.PI/180; gseFade(v,Math.max(0,al)); }
+  if(S.ph==='in'&&S.t>S.dmax+GSE_IN) S.ph='on';
+  if(S.ph==='out'&&S.t>GSE_OUT+GSE_FADE) gseClear(o);
 }
 // pushback tug: the pilot screen sends a.tug = 'connect' | 'push' | 'leave'. The tug drives in from ahead and cradles the nose
 // wheel, stays on it during the push, then turns away and drives off. Drawn at the same scale as the aircraft.

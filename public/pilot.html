@@ -1132,8 +1132,10 @@ function cmd(k){
   if(k!=='teleport') a.blocked=null;
   switch(k){
     case 'startup': { if(a.air){ toast('Uçak havada; motorlar zaten çalışıyor.'); return; } if(a.eng){ toast(a.cs+' motorları zaten çalışıyor.'); return; }
-      a.eng=true; a.status=(a.mode==='parked'?'Park · ':'')+'Motorlar çalıştı'; toast(a.cs+' Start-Up'); break; }
+      if(a.su){ toast(a.cs+' Start-Up sürüyor; motorlar birazdan çalışacak.'); return; }
+      a.su=Date.now(); a.status=(a.mode==='parked'?'Park · ':'')+'Start-Up · yer araçları ayrılıyor'; toast(a.cs+' Start-Up (motorlar 3 sn sonra)'); break; }
     case 'switchoff': { if(a.air){ toast('Havadaki uçağın motorları kapatılamaz.'); return; } if(a.path||a.ias>0.5||a.mode==='tkof'){ toast('Önce uçağı durdur; hareket halindeyken Switch Off yapılmaz.'); return; }
+      if(a.su){ a.su=0; a.status=(a.mode==='parked'?'Park · ':'')+'Motorlar kapalı'; toast(a.cs+' Start-Up iptal'); break; }
       if(!a.eng){ toast(a.cs+' motorları zaten kapalı.'); return; } a.eng=false; a.taxiLt=false; a.strobe=false; a.status=(a.mode==='parked'?'Park · ':'')+'Motorlar kapalı'; toast(a.cs+' Switch Off'); break; }
     case 'giveway': { startGiveWay(a); return; }
     case 'sequence': { openSeq(); return; }
@@ -1151,13 +1153,13 @@ function cmd(k){
       if(a.mode==='hold-taxi'){ a.mode=a.prevMode; a.status=a.prevStatus; } else { a.prevMode=a.mode; a.prevStatus=a.status; a.mode='hold-taxi'; a.status='Durdu (bekliyor)'; }
       break; }
     case 'taxi': { if(a.air){ toast('Uçak havada.'); return; }
-      if(!veh&&!a.eng){ toast('Motorlar kapalı. Önce Start-Up ver.'); return; }
+      if(!veh&&!a.eng){ toast(a.su?'Start-Up sürüyor; motorlar 3 sn içinde çalışacak.':'Motorlar kapalı. Önce Start-Up ver.'); return; }
       if(!veh&&a.rules==='I'&&a.mode==='parked'&&a.stand){ toast('IFR uçak park yerinden önce pushback ile çıkar. VFR uçak yerinde dönüp çıkabilir.'); return; }
       beginRoute(a,'taxi'); return; }
     case 'cross': { if(a.air){ toast('Uçak havada.'); return; } openCross(a); return; }
     case 'lubehind':
     case 'lineup': {
-      if(a.air){ toast('Uçak havada.'); return; } if(!a.eng){ toast('Motorlar kapalı. Önce Start-Up ver.'); return; }
+      if(a.air){ toast('Uçak havada.'); return; } if(!a.eng){ toast(a.su?'Start-Up sürüyor; motorlar 3 sn içinde çalışacak.':'Motorlar kapalı. Önce Start-Up ver.'); return; }
       if(a.mode==='tkof'||a.mode==='rto'){ toast('Uçak kalkış koşusunda.'); return; }
       let id=null, bx=1e9; for(const r in RWP){ const x=rwyX(a.pos,r); if(x<bx){ bx=x; id=r; } }
       const [hn,hd]=nearestNode(a.pos,n=>n.hp&&n.hpType==='runway'); if(hn>=0&&hd<len(a)/2+30){ id=NODES[hn].hpRwy; bx=0; }
@@ -1177,7 +1179,7 @@ function cmd(k){
       const L=rtoLimit(a); if(a.ias>=L){ toast(`${a.perf.v1?'V1':'VR'} (${L} kt) geçildi. Kalkış iptal edilemez, kalkış devam ediyor.`); return; }
       a.mode='rto'; a.status='Kalkış iptal, duruyor'; break; }
     case 'backtrack': {
-      if(a.air){ toast('Uçak havada.'); return; } if(!a.eng){ toast('Motorlar kapalı. Önce Start-Up ver.'); return; }
+      if(a.air){ toast('Uçak havada.'); return; } if(!a.eng){ toast(a.su?'Start-Up sürüyor; motorlar 3 sn içinde çalışacak.':'Motorlar kapalı. Önce Start-Up ver.'); return; }
       const id=onRwy(a); if(!id){ toast('Backtrack için uçak pistte olmalı (önce Line-Up).'); return; }
       if(a.path||a.ias>0.5||a.mode==='tkof'){ toast('Önce uçak dursun.'); return; }
       const E=RW[a.rwy].rwy===id?a.rwy:rwEnd(id,a.rwy), R=RW[E], Nw=nosePt(a), v=[Nw[0]-R.thr[0],Nw[1]-R.thr[1]], sNow=v[0]*R.u[0]+v[1]*R.u[1];
@@ -1189,7 +1191,7 @@ function cmd(k){
       if(!a.lineClr) a.lineClr=id;
       startPath(a,pts,{spd:15,mode:'taxi',onEnd:'bt',arg:E,raw:true,noGates:true,status:'Backtrack RWY '+E}); break; }
     case 'turn180': {
-      if(a.air){ toast('Uçak havada.'); return; } if(!a.eng){ toast('Motorlar kapalı. Önce Start-Up ver.'); return; }
+      if(a.air){ toast('Uçak havada.'); return; } if(!a.eng){ toast(a.su?'Start-Up sürüyor; motorlar 3 sn içinde çalışacak.':'Motorlar kapalı. Önce Start-Up ver.'); return; }
       if(a.path||a.ias>0.5||a.mode==='tkof'){ toast('Önce uçak dursun.'); return; }
       const id=onRwy(a); if(!id&&a.perf.w!=='L'){ toast(`${a.perf.name} için 180° dönüşe uygun alan yok. Pistte (ya da dönüş cebinde) dönebilir.`); return; }
       startPath(a,uturnPts(a,id?RWP[id]:null),{spd:5,mode:'taxi',onEnd:'turned',raw:true,noGates:true,status:'180° dönüş'}); break; }
@@ -1601,6 +1603,7 @@ function stepCrash(a,dt){ if(a.air){ a.alt=Math.max(ELEV,a.alt-50*dt); if(a.alt<
 // dtA: real-time step for aircraft in the air and on the runway (Omar: airborne traffic was far too fast at ×2)
 function simStep(dtG,dtA){ if(dtA==null) dtA=dtG;
   for(const a of TR){ const dt=(a.air||a.mode==='tkof'||a.mode==='rto'||a.mode==='rollout')?dtA:dtG;
+    if(a.su&&Date.now()-a.su>=3000){ a.su=0; a.eng=true; a.status=(a.mode==='parked'?'Park · ':'')+'Motorlar çalıştı'; }   /* Start-Up: engines run exactly 3 s after the button, while the ground vehicles drive off */
     if(a.frozen||a.mode==='hold-taxi') continue;
     if(a.mode==='crash'){ stepCrash(a,dt); continue; }
     if(!a.air&&a.mode!=='tkof'&&a.pitch){ a.tdHold=(a.tdHold||0)-dt; if(a.tdHold<=0) a.pitch=Math.max(0,a.pitch-1.6*dt); }   // main gear first, nose wheel comes down ~1.5 s later
@@ -2246,7 +2249,7 @@ function broadcast(force){ const now=Date.now(); if(!force&&now-lastB<50) return
   const msg={t:'state',wx:{inp:WX.inp,cur:WX.cur,hist:WX.hist.slice(-600),active:activeRwy},
     sb:Object.keys(SBOFF), traffic:TR.map(a=>{ let v=[0,0],vz=0; if(a._bp){ const dt=(now-a._bt)/1000; if(dt>0.02){ v=[(a.pos[0]-a._bp[0])/dt,(a.pos[1]-a._bp[1])/dt]; vz=(a.alt-a._ba)/dt; } }
       a._bp=a.pos.slice(); a._ba=a.alt; a._bt=now;
-      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
+      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
   const wxDue=force||now-lastWxB>=1000; if(wxDue) lastWxB=now; else delete msg.wx;   // the full weather block (600-sample history) only once a second
   try{ bc&&bc.postMessage(msg); }catch(e){}
   if(NET.on) NET.sendState(wxDue?{wx:{inp:WX.inp},wxc:WX.cur,traffic:msg.traffic,sb:msg.sb}:{wxc:WX.cur,traffic:msg.traffic,sb:msg.sb});

@@ -25,6 +25,15 @@ iniş takımı ve boya olduğu gibi kullanıldı. Dönüştürme araçları: `ka
 |---|---|---|
 | followme.glb | FlightGear 767-300 aircraft, Models/Operations/Followme | GPL v2+ |
 | bus.glb | FlightGear 767-300 aircraft, Models/Operations/Bus | GPL v2+ |
+| gse_fuel.glb | FlightGear 777 aircraft, Models/Ground/Services/Fuel-Truck (Volvo FM fuel truck; hose objects removed) | GPL v2+ |
+| gse_catering.glb | FlightGear 777 aircraft, Models/Ground/Services/Catering (Volvo FM catering loader, 2R) | GPL v2+ |
+| gse_loader.glb | FlightGear 777 aircraft, Models/Ground/Services/Baggage/cargo_ramp_1 (loader truck only) | GPL v2+ |
+| gse_cart.glb, gse_uld.glb | FlightGear 777 aircraft, cargo_ramp_1 (trolley1 baggage cart, trolley4 container dolly) | GPL v2+ |
+| gse_tractor.glb | FlightGear 767-300 aircraft, Models/Operations/Baggage (tractor part of chariot) | GPL v2+ |
+| gse_stairs.glb | FlightGear 767-300 aircraft, Models/Operations/Stairways | GPL v2+ |
+
+Ground service vehicles (tower view, round parked aircraft) are converted with `kaynak/tools/fg/fg2glb.py` / `ac2glb.py`;
+the loader, carts and tractor were first cut out of the bigger .ac scenes (`splitac.py`, `clipac.py` in the same folder).
 
 ## Arazi
 `data/terrain.json`: AWS Terrain Tiles (terrarium, zoom 11; SRTM/GMTED tabanlı, kamu verisi), `tools/terrain.py` ile üretildi.
