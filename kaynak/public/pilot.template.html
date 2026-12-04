@@ -736,7 +736,10 @@ function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,a
 function flyLine(a,P0,h){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1]; a.tgt.hdg=norm360(h-clamp(e*0.04,-35,35)); return e; }
 // orbit (Omar 2026-12-04): tight 360 at Vref (or the typed speed), ~30° bank capped at 3-5°/s (72-120 s), so many aircraft fit in the pattern. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
 const isShort=a=>(a.nav==='circuit'&&a.cir&&(a.cir.short||(a.cir.steep&&a.cir.leg==='finalturn')))||(a.nav==='app'&&a.app&&(a.app.short||(a.app.steep&&!a.app.est)));
-function turnRate(a){ const r=a.perf.rate||3; return a.nav==="orbit"?clamp(630/Math.max(60,a.ias),3,5):isShort(a)?clamp(930/Math.max(60,a.ias),r,7):r; }
+// Omar 2026-12-04: VFR orbit takes 50-60 s by type (IFR: ~30° bank, 3-5°/s); circuit turns (base / final) ~30° bank so they turn promptly
+const orbitRate=a=>a.perf.cat==='V'?360/clamp(50+(a.perf.vref-62)/7,50,60):clamp(630/Math.max(60,a.ias),3,5);
+const inCircuit=a=>a.nav==='circuit'||(a.nav==='app'&&a.app&&a.app.fromPat&&!a.app.est);
+function turnRate(a){ const r=a.perf.rate||3; return a.nav==="orbit"?orbitRate(a):isShort(a)?clamp(930/Math.max(60,a.ias),r,7):inCircuit(a)?clamp(630/Math.max(60,a.ias),r,6):r; }
 const turnLead=a=>{ const v=(a.gs||a.ias)*KT, w=turnRate(a)*D2R; return v/w; };
 // fly toward a straight line through P0 with heading h, cutting in at most maxCut degrees and easing onto it (no overshoot)
 function interceptLine(a,P0,h,maxCut){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1], k=maxCut/Math.max(300,1.4*turnLead(a));
