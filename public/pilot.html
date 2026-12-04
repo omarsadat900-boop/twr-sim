@@ -51,6 +51,7 @@
   .strip .cs{font-weight:800;font-size:14px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .strip .r{text-align:right;color:#cfe3f5}
   .strip .m{color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .strip .m.xi b{color:#fde68a;font-weight:700}
   .strip .st{display:grid;place-items:center;background:#b91c1c}
   .strip .st svg{width:18px;height:18px}
   .strip .frz{display:grid;place-items:center;background:#0f1b2e;border:0;border-left:1px solid #24395c;color:#cfe3f5;font-size:14px;cursor:pointer;padding:0}
@@ -277,6 +278,8 @@
       <label>HDG<input id="aHdg" type="number" min="0" max="360" value="036"></label>
       <label>Altitude (ft)<input id="aAlt" type="number" step="100" value="3125"></label>
       <label>Speed (kt)<input id="aSpd" type="number" value="0"></label>
+      <label title="İsteğe bağlı. Tahmini varış / nokta üzeri saati, SSDD (örn. 1430)">ETA / ETO<input id="aEta" placeholder="isteğe bağlı" maxlength="5"></label>
+      <label title="İsteğe bağlı. FL350, 350 ya da feet olarak 9000">Seyir irtifası<input id="aRfl" placeholder="isteğe bağlı" maxlength="6"></label>
       <label>Kategori<select id="aRules" disabled><option value="I">IFR</option><option value="V">VFR</option></select></label>
     </div>
     <div class="sub">Konum</div>
@@ -699,7 +702,7 @@ function ssrNext(){ let s; do{ s=String(nextSsr++).padStart(4,'0'); }while(/[89]
 function addAircraft(o){
   o.type=TYPES[o.type]?o.type:(OLDTYPE[o.type]||'A320'); const t=TYPES[o.type];
   const a={ kind:'ac', id:'A'+Math.random().toString(36).slice(2,8), cs:o.cs.toUpperCase(), type:o.type, airline:o.airline||airlineOf(o.cs),
-    adep:(o.adep||'').toUpperCase(), ades:(o.ades||'').toUpperCase(), wpt:o.wpt||'', sid:o.sid||'', rules:t.cat,
+    adep:(o.adep||'').toUpperCase(), ades:(o.ades||'').toUpperCase(), wpt:o.wpt||'', sid:o.sid||'', eta:o.eta||'', rfl:o.rfl||'', rules:t.cat,
     ssr:o.ssr||ssrNext(), xpdr:'ALT', ident:0, rwy:o.rwy||activeRwy, pos:o.pos.slice(), hdg:norm360(o.hdg||0),
     alt:Math.max(ELEV,o.alt||ELEV), ias:o.spd||0, vs:0, turn:0, perf:t,
     air:(o.alt||ELEV)>ELEV+50 && (o.spd||0)>40, mode:'parked', nav:'hdg', tgt:{hdg:norm360(o.hdg||0),alt:Math.max(ELEV,o.alt||ELEV),spd:o.spd||0},
@@ -1845,6 +1848,7 @@ function renderStrips(){
     return `<div class="strip ${c} ${a===SEL?'sel':''} ${a.frozen?'frozen':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
       <span class="cs">${a.cs}</span><span class="r">${a.kind==='veh'?a.type:a.type+' '+a.rules}</span>
       <span class="m">${a.kind==='veh'?'':`${a.adep||'----'}→${a.ades||'----'} ${a.rwy}`}</span><span class="r">${a.kind==='veh'?'':a.ssr}</span>
+      ${a.kind!=='veh'&&(a.eta||a.rfl)?`<span class="m xi" style="grid-column:1/-1">${a.eta?`ETO <b>${a.eta}</b>`:''}${a.eta&&a.rfl?' · ':''}${a.rfl?`RFL <b>${a.rfl}</b>`:''}</span>`:''}
       <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}${a.gw!=null&&!a.air?` · <b style="color:#fbbf24">GW ${a.gw}</b>`:''}${a.yieldTo&&!a.air?` · <b style="color:#fbbf24">⚠ Yol ver: ${(TR.find(t=>t.id===a.yieldTo)||{}).cs||''}</b>`:''}</span></div>
       <button class="frz" data-frz="${a.id}" title="${a.frozen?'Devam ettir':'Bu uçağı durdur'}">${a.frozen?'<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>':'<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/></svg>'}</button><div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
   el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'');
@@ -2029,7 +2033,13 @@ $('aGo').onclick=()=>{
   if(!/^[A-Z0-9]{2,8}$/i.test(cs)){ err.textContent='Callsign 2–8 harf/rakam olmalı.'; return; }
   if(TR.some(a=>a.cs===cs.toUpperCase())){ err.textContent='Bu callsign zaten var.'; return; }
   const ssr=$('aSsr').value.trim(); if(ssr&&!/^[0-7]{4}$/.test(ssr)){ err.textContent='SSR 4 haneli olmalı (0–7).'; return; }
-  const loc=$('aLoc').value, base={cs,type:$('aType').value,airline:$('aAl').value,adep:$('aDep').value.trim(),ades:$('aDes').value.trim(),wpt:$('aWpt').value.trim(),sid:$('aSid').value.trim(),
+  let eta=$('aEta').value.trim().toUpperCase().replace(/[:.\s]/g,'').replace(/Z$/,'');
+  if(eta){ if(!/^([01]\d|2[0-3])[0-5]\d$/.test(eta)){ err.textContent='ETA/ETO 4 haneli saat olmalı (örn. 1430). Boş da bırakabilirsin.'; return; } eta+='Z'; }
+  let rfl=$('aRfl').value.trim().toUpperCase().replace(/\s/g,'');
+  if(rfl){ const m=/^(FL)?(\d{1,5})(FT)?$/.exec(rfl); const n=m?+m[2]:NaN;
+    if(!m||!(n>0)||(m[1]&&n>600)){ err.textContent='Seyir irtifası FL350, 350 ya da 9000 gibi yazılmalı. Boş da bırakabilirsin.'; return; }
+    rfl=(m[1]||(!m[3]&&n<=600))?'FL'+String(n).padStart(3,'0'):n+' ft'; }
+  const loc=$('aLoc').value, base={cs,eta,rfl,type:$('aType').value,airline:$('aAl').value,adep:$('aDep').value.trim(),ades:$('aDes').value.trim(),wpt:$('aWpt').value.trim(),sid:$('aSid').value.trim(),
     ssr:ssr||null,rules:$('aRules').value,rwy:$('aEnd').value};
   let alt=+$('aAlt').value||ELEV, spd=+$('aSpd').value||0, hdg=+$('aHdg').value||0, a;
   if(loc==='stand'){ const s=STANDS[$('aStand').value]; a=addAircraft({...base,pos:fromNose(base.type,s.xy,s.hdg),hdg:s.hdg,alt:ELEV,spd:0,stand:s.id}); }
@@ -2048,7 +2058,7 @@ $('aGo').onclick=()=>{
     else { const sn=snapGround(pos,hdg); if(!sn){ err.textContent='Bu nokta taksi yolu ya da piste çok uzak (150 m üstü). Daha yakın bir yere tıkla.'; return; }
       a=addAircraft({...base,pos:fromNose(base.type,sn.pos,sn.hdg),hdg:sn.hdg,alt:ELEV,spd:0}); } }
   toast(`${a.cs} eklendi`); renderStrips(); renderFMS();
-  $('aCs').value=''; $('aSsr').value='';
+  $('aCs').value=''; $('aSsr').value=''; $('aEta').value=''; $('aRfl').value='';
 };
 $('vAdd').onclick=()=>{ const cs=$('vCs').value.trim(), pos=readPos('v'), err=$('vErr'); err.textContent='';
   if(!cs){ err.textContent='Callsign gerekli.'; return; } if(!pos){ err.textContent='Konum gerekli: LAT/LON yaz ya da haritadan seç.'; return; }
@@ -2507,7 +2517,8 @@ renderFMS=function(){ _renderFMS(); if(!NEWP) return; const a=SEL, el=$('fms');
       <div class="g2"><i>SSR</i><span class="box">${a.ssr}</span><i>RWY</i><select id="fRwy">${ENDS.map(e=>`<option ${e===a.rwy?'selected':''}>${e}</option>`).join('')}</select>
         <i>CFL</i><span class="box clk" data-e="alt">${a.air?Math.round(t.alt??a.alt):'—'}</span><i>HDG</i><span class="box clk" data-e="hdg">${pad3(a.air?(t.hdg??a.hdg):a.hdg)}</span>
         <i>SPD</i><span class="box clk" data-e="spd">${Math.round(a.air?(t.spd??a.ias):(a.taxiSpd||taxiDef(a)))}</span><i>SID</i><span class="box">${a.sid||'—'}</span>
-        <i>DEP</i><span class="box">${a.adep||'----'}</span><i>DES</i><span class="box">${a.ades||'----'}</span></div>
+        <i>DEP</i><span class="box">${a.adep||'----'}</span><i>DES</i><span class="box">${a.ades||'----'}</span>${a.eta||a.rfl?`
+        <i>ETO</i><span class="box">${a.eta||'—'}</span><i>RFL</i><span class="box">${a.rfl||'—'}</span>`:''}</div>
       <div class="st" title="${a.status||''}">${a.status||'—'}</div><div class="lts" id="lts"></div>`;
     el.querySelectorAll('.tg').forEach(x=>x.onclick=()=>toast(`${a.perf.name} bu simülasyonda ${a.rules==='V'?'VFR':'IFR'} kategorisinde; kategori uçak tipine bağlı.`));
     $('fRwy').onchange=e=>{ a.rwy=e.target.value; renderStrips(); }; }
