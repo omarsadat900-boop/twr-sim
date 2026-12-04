@@ -935,7 +935,7 @@ function approach(a,dt){
 }
 // ---------- traffic pattern (APP-01..04) ----------
 // size by weight class: width W, base point B before the threshold, crosswind C past the far end, height h ft AGL
-function patDims(p){ const w=p&&p.w||p, D=w==='L'?{W:1.3*NM,B:1.5*NM,C:0.8*NM,h:1000}:w==='M'?{W:1.8*NM,B:2.3*NM,C:1.0*NM,h:1500}:{W:2.2*NM,B:2.8*NM,C:1.2*NM,h:1500};   // Omar 2026-12-02: wider, room for a real base leg
+function patDims(p){ const w=p&&p.w||p, D=w==='L'?{W:1.5*NM,B:1.7*NM,C:0.8*NM,h:1000}:w==='M'?{W:2.0*NM,B:2.4*NM,C:1.0*NM,h:1500}:{W:2.2*NM,B:2.8*NM,C:1.2*NM,h:1500};   // Omar 2026-12-02: wider, room for a real base leg
   // wide enough for this type's base and final turns at circuit speed (a fast jet in a light-aircraft circuit overshot the final)
   if(p&&p.w){ const TL0=(p.w==='L'?p.vapp+20:Math.min(170,p.vapp+30))*KT/((p.rate||3)*D2R); D.W=Math.max(D.W,2.4*TL0); D.B=Math.max(D.B,2.6*TL0); } return D; }
 const patSide=(E,hand)=>{ const u=RW[E].u; return hand==='L'?[-u[1],u[0]]:[u[1],-u[0]]; };
@@ -1811,8 +1811,8 @@ const LOCHINT={stand:'Uçak park yerinde, motorlar kapalı başlar. IFR uçak ç
   dir:'Uçak meydan referans noktasından seçilen yönde ve mesafede havada başlar; burnu meydana dönük olur (heading değiştirilebilir).',
   map:'Haritaya tıkla. Yerdeki uçak en yakın taksi yoluna oturtulur; havadaki uçak tıkladığın yerde, verdiğin heading ile başlar.'};
 function locUI(){ const v=$('aLoc').value; document.querySelectorAll('#locRow [data-loc]').forEach(l=>l.hidden=!l.dataset.loc.split(' ').includes(v)); $('locHint').textContent=LOCHINT[v];
-  if(v==='final'){ const nm=+$('aNm').value||10, R=RW[$('aEnd').value]; $('aAlt').value=Math.round((R.elev+nm*318)/100)*100; { const T=TYPES[$('aType').value]; $('aSpd').value=Math.max(T.vapp+20,Math.min(T.vmax,T.cat==='I'?180:T.vapp+30)); } $('aHdg').value=Math.round(R.qfu); }
-  if(v==='dir'){ const T=TYPES[$('aType').value], b=+$('aDir').value; $('aHdg').value=String(Math.round(norm360(b+180))).padStart(3,'0'); if(+$('aAlt').value<ELEV+1000) $('aAlt').value=Math.round((ELEV+3000)/100)*100; if(+$('aSpd').value<T.vmin) $('aSpd').value=T.cat==='I'?210:Math.min(T.vmax,T.vapp+30); }
+  if(v==='final'){ const nm=+$('aNm').value||10, R=RW[$('aEnd').value]; $('aAlt').value=Math.round((R.elev+nm*318)/100)*100; { const T=TYPES[$('aType').value]; $('aSpd').value=T.vapp; } $('aHdg').value=Math.round(R.qfu); }
+  if(v==='dir'){ const T=TYPES[$('aType').value], b=+$('aDir').value; $('aHdg').value=String(Math.round(norm360(b+180))).padStart(3,'0'); if(+$('aAlt').value<ELEV+1000) $('aAlt').value=Math.round((ELEV+3000)/100)*100; if(+$('aSpd').value<T.vmin) $('aSpd').value=Math.min(T.vmax,T.vapp+20); }
   if(v==='stand'||v==='hp'||v==='thr'){ $('aAlt').value=ELEV; $('aSpd').value=0; if(!$('aDep').value) $('aDep').value='LTAC'; } }
 $('aLoc').onchange=locUI; $('aDir').onchange=locUI; $('aNm').onchange=locUI; $('aEnd').onchange=locUI; locUI();
 $('aCs').oninput=()=>{ const al=airlineOf($('aCs').value); if(al!=='—') $('aAl').value=al; };
@@ -1821,7 +1821,7 @@ $('aType').onchange=()=>{ $('aRules').value=TYPES[$('aType').value].cat; locUI()
 // a point picked away from the aerodrome is an airborne start: fill altitude/speed/heading if they are still ground values
 function placeAirDefaults(w){ const d=dist(w,ARP)/NM, T=TYPES[$('aType').value]; if(d<1.5) return;
   if(+$('aAlt').value<=ELEV+50) $('aAlt').value=Math.round((ELEV+Math.min(Math.max(1500,d*318),T.ceil-ELEV))/100)*100;
-  if(+$('aSpd').value<T.vmin) $('aSpd').value=T.cat==='I'?Math.min(T.vmax,210):Math.min(T.vmax,T.vapp+30);
+  if(+$('aSpd').value<T.vmin) $('aSpd').value=Math.min(T.vmax,T.vapp+20);
   $('aHdg').value=String(Math.round(norm360(brg(w,ARP)))||360).padStart(3,'0');
   $('locHint').textContent=`Meydandan ${d.toFixed(1)} NM. Havada başlar: irtifa, hız ve meydana dönük heading dolduruldu (değiştirebilirsin).`; }
 $('aPick').onclick=()=>{ setMode({k:'place',f:'a'}); };
