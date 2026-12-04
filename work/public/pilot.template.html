@@ -565,6 +565,7 @@ function startPath(a,pts,o){
       pts=smoothPath(q,clamp(wbase(a)*1.6,12,40),2); } }
   const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i]));
   if(o.mode==='taxi'&&a.kind==='ac') a.taxiLt=true;
+  if((o.mode==='taxi'||o.mode==='push')&&typeof posShort==='function') a.from=posShort(a);   // Give Way list: "nereden"
   a.path={pts,cum,s:0,spd:o.spd,adj,back:!!o.back,onEnd:o.onEnd,arg:o.arg,o}; a.prevTaxiStatus=o.status; a.hs=null;
   if(!o.noGates) a.path.gates=rwyGates(a.path);   // aircraft and vehicles hold short of every runway they enter until cleared (Cross Runway)
   a.mode=o.mode; a.status=o.status||a.status;
@@ -576,7 +577,7 @@ function stepPath(a,dt){
   const [,h1]=pathPos(P,Math.min(P.s+1,P.cum.at(-1))), [,h2]=pathPos(P,Math.min(P.s+(a.kind==='veh'?Math.max(60,a.ias*KT*6):60),P.cum.at(-1)));
   const turn=Math.abs(norm180(h2-h1));
   let tgt=P.spd; if(turn>35) tgt=Math.min(tgt,P.back?P.spd:10);
-  if(a.kind==='veh'){ const [,hNow]=pathPos(P,Math.min(P.s+8,P.cum.at(-1))); if(!P.back&&Math.abs(norm180(hNow-a.hdg))>50) tgt=Math.min(tgt,1.5); } tgt=Math.min(tgt,Math.sqrt(2*1.2*Math.max(0,rem))/KT+1);
+  if(a.kind==='veh'){ const [,hNow]=pathPos(P,Math.min(P.s+8,P.cum.at(-1))); if(!P.back&&Math.abs(norm180(hNow-a.hdg))>50) tgt=Math.min(tgt,1.5); } if(!(a.tkAfterLu&&P.onEnd==='lined')) tgt=Math.min(tgt,Math.sqrt(2*1.2*Math.max(0,rem))/KT+1);
   const G=groundLimit(a,P); if(G!=null) tgt=Math.min(tgt,G);
   if(a.blocked) tgt=0;
   let stopS=null; const g=P.gates&&P.gates.find(x=>!x.ok);
@@ -627,9 +628,10 @@ function wheelStep(a,P,dt,s0){
 function alignOnRwy(a,E){ const R=RW[E], N=nosePt(a), v=[N[0]-R.thr[0],N[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1];
   a.hdg=R.qfu; a.pos=fromNose(a.type,[R.thr[0]+R.u[0]*s,R.thr[1]+R.u[1]*s],R.qfu); }
 function endPath(a){
-  const P=a.path; a.path=null; a.ias=0; if(P.onEnd==='park'||P.onEnd==='lined'){ a.gw=null; a.yieldTo=null; } a.gwWait=null; a.waitFor=null; a.waitMsg=null; a.wl=null;
+  const P=a.path, v0=a.ias; a.path=null; a.ias=0; if(P.onEnd==='park'||P.onEnd==='lined'){ a.gw=null; a.yieldTo=null; } a.gwWait=null; a.waitFor=null; a.waitMsg=null; a.wl=null;
   if(P.onEnd==='park'){ const s=STANDS[P.arg]; a.hdg=s.hdg; a.pos=a.kind==='ac'?fromNose(a.type,s.xy,s.hdg):s.xy.slice(); a.mode='parked'; a.stand=s.id; a.taxiLt=false; a.status='Park '+s.id; toast(`${a.cs} park etti: ${s.id}`); }
-  else if(P.onEnd==='lined'){ alignOnRwy(a,P.arg); a.mode='lined'; a.lineEnd=P.arg; a.status='Line-up tamam '+P.arg+', kalkış bekliyor'; }
+  else if(P.onEnd==='lined'){ alignOnRwy(a,P.arg); a.mode='lined'; a.lineEnd=P.arg; a.status='Line-up tamam '+P.arg+', kalkış bekliyor';
+    if(a.tkAfterLu){ a.tkAfterLu=false; a.ias=v0; a.toEnd=P.arg; a.mode='tkof'; a.taxiLt=false; a.status='Kalkış koşusu '+P.arg; } }
   else if(P.onEnd==='bt'){ a.mode='stopped'; a.status=`Backtrack tamam (${P.arg}), 180° Turn bekliyor`; }
   else if(P.onEnd==='turned'){ a.hdg=norm360(a.hdg); const id=onRwy(a), E=id&&RWP[id]?[...DATA.runways.find(r=>r.id===id).ends].find(e=>Math.abs(norm180(RW[e].qfu-a.hdg))<25):null;
     if(E&&a.lineClr===id){ alignOnRwy(a,E); a.mode='lined'; a.lineEnd=E; a.rwy=E; a.status='180° tamam, hizalı '+E+', kalkış bekliyor'; } else { a.mode='stopped'; a.status='180° dönüş tamam'; } }
@@ -690,9 +692,9 @@ function approach(a,dt){
   const hd=Math.abs(norm180(a.hdg-R.qfu));
   if(!a.app.est){
     if(a.spdSet!=null) a.tgt.spd=a.spdSet; else if(a.app.slow) a.tgt.spd=a.perf.vref; else a.tgt.spd=Math.max(a.perf.vapp,Math.min(a.tgt.spd,a.perf.w==='L'?90:190));   // never below the type's approach speed (Beechcraft was cut to 90 kt)
-    if(a.app.ph==='pos'){ const P=[R.thr[0]-R.u[0]*a.app.fd,R.thr[1]-R.u[1]*a.app.fd]; if(steerTo(a,P)<1500) a.app.ph='turn'; return; }
+    if(a.app.ph==='pos'){ const po=a.app.po||0, P=[R.thr[0]-R.u[0]*a.app.fd+R.u[1]*po,R.thr[1]-R.u[1]*a.app.fd-R.u[0]*po];   /* po: ILS positioning point beside the centreline (m, + = xt side) */ if(steerTo(a,P)<1500) a.app.ph='turn'; return; }
     if(a.app.ph==='turn'&&a.app.sharp){ a.tgt.hdg=a.app.bH; a.forceTurn=a.app.dir; if(Math.abs(norm180(a.hdg-a.app.bH))<12){ a.app.ph='int'; a.forceTurn=0; } }   // short approach: first turn straight at the runway
-    if(a.app.ph==='turn'&&!a.app.sharp){ a.tgt.hdg=R.qfu; a.forceTurn=a.app.dir||Math.sign(norm180(R.qfu-a.hdg))||1; if(hd<60) a.app.ph='int'; else return; }
+    if(a.app.ph==='turn'&&!a.app.sharp){ a.tgt.hdg=R.qfu; a.forceTurn=a.app.dir||(a.app.po&&Math.abs(norm180(R.qfu-a.hdg))>100?Math.sign(a.app.po):0)||Math.sign(norm180(R.qfu-a.hdg))||1;   /* ILS point beside the centreline: an outbound aircraft turns in toward the centreline */ if(hd<60) a.app.ph='int'; else return; }
     if(along<2.5*NM && !a.app.visual){ a.app.ph='pos'; a.app.fd=12*NM; return; }
     if(a.app.sharp){   // short approach from abeam: descend while turning in, touch down where it can line up
       const vv=(a.gs||a.ias)*KT, roll=vv*vv/(2*a.perf.dec*KT*2.5)+50, td=Math.max(a.tdz||300,-along+Math.max(300,6*vv));   // firm braking after a short approach
@@ -704,7 +706,7 @@ function approach(a,dt){
       if(Math.abs(xt)<25&&hd<10){ a.app.est=true; a.tdz=Math.round(td); if(R.len-td<2200) a.stopD=Math.max(300,Math.round(R.len-td-80)); a.status='Short approach final '+a.app.end+' · TDZ '+a.tdz+' m'; renderStrips(); renderFMS(); }
       return; }
     if(along<(a.app.short?0.12:0.5)*NM){ goAround(a,'Finali yakalayamadı'); return; }
-    a.tgt.hdg=a.app.short?norm360(R.qfu-clamp(xt/12,-60,60)):a.app.fromPat?norm360(R.qfu-clamp(xt/15,-45,45)):norm360(R.qfu-clamp(xt/40,-45,45));   // visual circuit: cut back firmly after an overshoot   // steer toward the centreline
+    a.tgt.hdg=a.app.short?norm360(R.qfu-clamp(xt/12,-60,60)):a.app.fromPat?norm360(R.qfu-clamp(xt/15,-45,45)):norm360(R.qfu-clamp(xt/40,-(a.app.cut||45),(a.app.cut||45)));   // visual circuit: cut back firmly after an overshoot   // steer toward the centreline
     if(Math.abs(xt)<250&&hd<35){ a.app.est=true; a.status=(a.app.visual?'Görerek yaklaşma ':'ILS yakalandı ')+a.app.end; renderStrips(); }
   } else {
     const tdz=a.ldg&&a.tdz?a.tdz:300;
@@ -899,7 +901,7 @@ function findExit(a,R,pos){ // pos = metres past threshold
 const ICONS=[
   ['startup','Start-Up','gnd'],['switchoff','Switch Off','gnd'],['giveway','Give Way','gnd'],['park','Trafik Park','gnd'],['push','Trafik PushBack','gnd'],['pushstop','PushBack Durdurma','gnd'],['taxi','Trafik Taksi','gnd'],
   ['taxistop','Taksi Durdurma','gnd'],['cross','Cross Runway','gnd'],['lineup','Line-Up','gnd'],['lubehind','Line-Up Behind (L_B)','gnd'],['backtrack','Backtrack','gnd'],['turn180','180° Turn','gnd'],['takeoff','Take-Off','gnd'],['tocancel','Cancel Take-Off','gnd'],
-  ['sid','SID','air'],['enroute','ENROUTE','air'],['holding','HOLDING','air'],['approach','APPROACH','air'],['star','STAR','air'],
+  ['sid','SID','air'],['enroute','ENROUTE','air'],['holding','HOLDING','air'],['approach','APPROACH','air'],['ils','ILS Approach (sadece IFR)','air'],['star','STAR','air'],
   ['landing','LANDING','air'],['extend','Extend Downwind','air'],['straight','Straight Approach','air'],['shortapp','Short Approach (pas geçenler)','air'],['visual','Görerek Yaklaşma','air'],['orbit','Orbit','air'],['teleport','Reposition Aircraft','any'],['goaround','Go-Around (Meydan Turu)','air'],['sequence','Havada Sıralama (Follow Traffic)','air']];
 function cmd(k){
   const a=SEL; if(!a){ toast('Önce bir uçak seç.'); return; }
@@ -911,7 +913,7 @@ function cmd(k){
       a.eng=true; a.status=(a.mode==='parked'?'Park · ':'')+'Motorlar çalıştı'; toast(a.cs+' Start-Up'); break; }
     case 'switchoff': { if(a.air){ toast('Havadaki uçağın motorları kapatılamaz.'); return; } if(a.path||a.ias>0.5||a.mode==='tkof'){ toast('Önce uçağı durdur; hareket halindeyken Switch Off yapılmaz.'); return; }
       if(!a.eng){ toast(a.cs+' motorları zaten kapalı.'); return; } a.eng=false; a.taxiLt=false; a.strobe=false; a.status=(a.mode==='parked'?'Park · ':'')+'Motorlar kapalı'; toast(a.cs+' Switch Off'); break; }
-    case 'giveway': { startGiveWay(a); return; }
+    case 'giveway': { startGiveWay(); return; }
     case 'sequence': { openSeq(); return; }
     case 'park': {
       if(a.air){ toast('Uçak havada.'); return; }
@@ -947,6 +949,7 @@ function cmd(k){
       a.lineClr=id; a.blocked=null; releaseStopBar((a.hs&&a.hs.hp)||(hn>=0&&hd<len(a)/2+30?NODES[hn].hp:null),a);
       startPath(a,[a.pos.slice(),q,q2],{spd:8,mode:'taxi',onEnd:'lined',arg:E,noGates:true,status:'Line-up '+E}); break; }
     case 'takeoff': {
+      if(a.path&&a.path.onEnd==='lined'){ a.tkAfterLu=true; a.status='Line-up '+a.path.arg+', durmadan kalkış'; toast(`${a.cs}: line-up ve durmadan kalkış (${a.path.arg})`); break; }   // Omar 2026-12-04: Take-Off while still lining up = rolling take-off
       if(a.mode!=='lined'){ toast('Take-Off için önce Line-Up tamamlanmalı.'); return; }
       a.toEnd=a.lineEnd||a.rwy; a.mode='tkof'; a.taxiLt=false; a.status='Kalkış koşusu '+a.toEnd; break; }
     case 'tocancel': { if(a.mode!=='tkof'){ toast('Uçak kalkış koşusunda değil.'); return; }
@@ -975,6 +978,9 @@ function cmd(k){
       const code=(a.ades&&a.ades!=='LTAC'&&APT[a.ades])?a.ades:'LTAC', ap=APT[code]; if(!ap){ toast('Varış meydanı bulunamadı.'); return; }
       a.nav='enroute'; a.dct={p:g2l(ap.lat,ap.lon),label:code}; a.status='Enroute → '+code; break; }
     case 'holding': { if(!a.air){ toast('Uçak havada değil.'); return; } a.nav='hold'; a.hold={fix:a.pos.slice(),inb:a.hdg,ph:0,t:0}; a.status='Holding (sağ)'; break; }
+    case 'ils': { if(!a.air){ toast('Uçak havada değil.'); return; }
+      if(a.rules!=='I'){ toast(`ILS butonu sadece IFR uçaklar için. ${a.cs} VFR: Görerek Yaklaşma ya da trafik paterni kullan.`); return; }
+      openIls(a); return; }
     case 'approach': case 'visual': {
       if(!a.air){ toast('Uçak havada değil.'); return; }
       const {along,xt}=rwyFrame(a,a.rwy), hd=Math.abs(norm180(a.hdg-RW[a.rwy].qfu)); const direct=along>4*NM&&hd<90&&Math.abs(xt)<along;
@@ -998,7 +1004,7 @@ function cmd(k){
 // ======================================================================
 let MODE=null;
 function setMode(m){ MODE=m; const el=document.getElementById('mode'); canvas.classList.toggle('pick',!!m);
-  { const np=document.getElementById('np'); if(np) np.style.visibility=m&&m.k==='gw'?'hidden':''; }   // Give Way pick: the aircraft panel must not cover the traffic on the map
+  { const np=document.getElementById('np'); if(np) np.style.visibility=m&&m.k==='gw'?'hidden':''; } if(!m||m.k!=='gw'){ el.style.maxHeight=''; el.style.overflow=''; }   // Give Way pick: the aircraft panel must not cover the traffic on the map
   if(!m){ el.hidden=true; return; } el.hidden=false;
   if(m.k==='route'){ const names=m.preview?m.preview.names.join(' → '):'';
     el.innerHTML=`<span><b>${m.a.cs}</b> ${m.why==='park'?'park yerine':'taksi'}: yeşil/mavi noktaları sırayla tıkla${m.why==='park'?', sonunda park yerini seç':''}.${names?' <b>'+names+'</b>':''}</span>
@@ -1014,13 +1020,25 @@ function setMode(m){ MODE=m; const el=document.getElementById('mode'); canvas.cl
   else if(m.k==='short'){ el.innerHTML=`<span><b>${m.a.cs}</b> Short Approach: pist </span>`+ENDS.map(e=>`<button data-e="${e}" class="${e===m.E?'go':''}">${e}</button>`).join('')+`<span> · iniş noktası (haritada ya da buton):</span>`+tdzOf(m.E).map(d=>`<button class="go" data-tdz="${d}">${tdzLbl(m.E,d)}</button>`).join('')+`<select id="stopD" title="İniş sonrası durma mesafesi"><option value="">Durma: normal</option>${[400,600,800,1000,1200,1500,2000].map(v=>`<option value="${v}" ${m.a.stopD==v?'selected':''}>Dur: ${v} m</option>`).join('')}</select>`+`<button id="rX">İptal</button>`; { const sd=document.getElementById('stopD'); sd.onchange=()=>{ m.a.stopD=+sd.value||null; }; }
     document.getElementById('rX').onclick=()=>setMode(null); el.querySelectorAll('[data-e]').forEach(b=>b.onclick=()=>setMode({...m,E:b.dataset.e}));
     el.querySelectorAll('[data-tdz]').forEach(b=>b.onclick=()=>shortApp(m.a,m.E,+b.dataset.tdz)); }
-  else if(m.k==='gw'){ const a=m.a, y=a.yieldTo&&TR.find(t=>t.id===a.yieldTo), L=gwCands(a); m.L=L.map(c=>c.x);
-    el.innerHTML=`<span><b>${csT(a)}</b> kime yol versin? <b>Haritada</b> o uçağa tıkla ya da seç:</span>`+
-      L.map((c,i)=>`<button data-gwy="${c.x.id}" class="${c.cf?'go':''}" title="${c.cf?'Rotaları kesişiyor':''}" style="text-align:left;line-height:1.2"><b>${i+1}. ${csT(c.x)}</b>${c.cf?' ⚠':''}<br><small>${posDesc(c.x)} · ${relDesc(a,c.x)} · ${moveDesc(c.x)}</small></button>`).join('')+
-      (y?`<button id="gwOff">Yol vermeyi kaldır (${y.cs})</button>`:'')+`<button id="rX">İptal</button>`;
+  else if(m.k==='gw'){ const N=m.nums, L=gwCands().sort((p,q)=>p.cs.localeCompare(q.cs));   // fixed order: rows don't jump while numbering
+    el.style.maxHeight='62vh'; el.style.overflow='auto';
+    el.innerHTML=`<div style="width:100%"><b>Give Way sırası</b> · <b>1</b> önce geçer, <b>2</b> 1'e yol verir, <b>3</b> 2'ye... Numarayı istediğin uçağa ver: satıra ya da haritada uçağa tıkla (sıradaki numara gelir), tekrar tıkla: sil. Kutuya kendin de yazabilirsin.</div>`+
+      `<div style="width:100%;display:grid;gap:4px">`+L.map(x=>{ const n=N[x.id], d=destOf(x);
+        return `<div data-gwr="${x.id}" style="display:grid;grid-template-columns:44px 1fr;gap:8px;align-items:center;padding:4px 6px;border-radius:8px;cursor:pointer;background:${n?(n===1?'#0d4a2a':'#5a3a08'):'#13233d'}">
+          <input data-gwi="${x.id}" type="number" min="1" max="20" value="${n||''}" placeholder="–" style="width:40px;font-size:16px;font-weight:700;text-align:center">
+          <div style="line-height:1.3"><b style="font-size:14px">${csT(x)}</b>${d?` <span style="opacity:.85">· ${x.from||posShort(x)} → ${d}</span>`:''}<br><small data-gwd="${x.id}" style="opacity:.9">${doingDesc(x)}</small></div></div>`; }).join('')+`</div>`+
+      `<button id="gwC">Numaraları temizle</button>`+(TR.some(t=>t.yieldTo)?`<button id="gwOff">Tüm yol vermeleri kaldır</button>`:'')+`<button id="rX">İptal</button><button class="go" id="gwGo">Tamam</button><span class="err" id="gwE" style="color:#ff6b6b"></span>`;
+    const next=()=>{ const u=new Set(Object.values(N)); let k=1; while(u.has(k)) k++; return k; };
+    el.querySelectorAll('[data-gwr]').forEach(r=>{ r.onclick=e=>{ if(e.target.tagName==='INPUT') return; const id=r.dataset.gwr; if(N[id]) delete N[id]; else N[id]=next(); setMode(m); };
+      r.onmouseenter=()=>{ m.hl=r.dataset.gwr; }; r.onmouseleave=()=>{ m.hl=null; }; });
+    el.querySelectorAll('[data-gwi]').forEach(i=>i.onchange=()=>{ const v=Math.round(+i.value); if(v>=1) N[i.dataset.gwi]=v; else delete N[i.dataset.gwi]; setMode(m); });
     document.getElementById('rX').onclick=()=>setMode(null);
-    if(y) document.getElementById('gwOff').onclick=()=>{ a.yieldTo=null; setMode(null); toast(`${a.cs}: yol verme kaldırıldı`); renderStrips(); renderFMS(); };
-    el.querySelectorAll('[data-gwy]').forEach(b=>b.onclick=()=>giveWayTo(a,TR.find(t=>t.id===b.dataset.gwy))); }
+    document.getElementById('gwC').onclick=()=>{ for(const k in N) delete N[k]; setMode(m); };
+    if(document.getElementById('gwOff')) document.getElementById('gwOff').onclick=()=>{ TR.forEach(t=>{ t.yieldTo=null; t.gwN=null; }); setMode(null); toast('Give Way kaldırıldı'); renderStrips(); renderFMS(); };
+    document.getElementById('gwGo').onclick=()=>{ const ids=Object.keys(N).filter(id=>TR.some(t=>t.id===id)), seen={};
+      for(const id of ids){ if(seen[N[id]]){ document.getElementById('gwE').textContent=`${N[id]} numarası iki kez verilmiş.`; return; } seen[N[id]]=1; }
+      if(ids.length<2){ document.getElementById('gwE').textContent='En az iki uçağa numara ver (1 ve 2).'; return; }
+      applyGiveWay(ids.sort((p,q)=>N[p]-N[q]).map(id=>TR.find(t=>t.id===id))); }; }
   else if(m.k==='tele'){ el.innerHTML=`<span><b>${m.a.cs}</b> Reposition: yeni konumu haritada tıkla.</span><button id="rX">İptal</button>`; document.getElementById('rX').onclick=()=>setMode(null); }
   else if(m.k==='meas'){ const d=m.pts.length===2?dist(m.pts[0],m.pts[1])/NM:null; el.innerHTML=`<span>Mesafe ölçümü: ${m.pts.length<2?(m.pts.length?'ikinci noktayı':'birinci noktayı')+' tıkla.':'<b>'+d.toFixed(2)+' NM</b> · bir noktayı değiştirmek için yeni yere tıkla (yakın olan nokta taşınır).'}</span><button id="rX">Kapat</button>`; document.getElementById('rX').onclick=()=>setMode(null); }
   else if(m.k==='place'){ el.innerHTML=`<span>Konumu haritada tıkla.</span><button id="rX">İptal</button>`; document.getElementById('rX').onclick=()=>{ setMode(null);  }; }
@@ -1199,6 +1217,27 @@ function uturnPts(a,R){ const r=turnR(a,R), f=hv(a.hdg), side=hv(a.hdg+90), p=a.
   const P=(fw,sd)=>[p[0]+f[0]*fw+side[0]*sd,p[1]+f[1]*fw+side[1]*sd], c=P(1.2*r,0), pts=[p.slice(),P(1.2*r,-r)];
   for(let k=1;k<=12;k++){ const t=(-90+k*15)*D2R; pts.push([c[0]+f[0]*Math.cos(t)*r+side[0]*Math.sin(t)*r, c[1]+f[1]*Math.cos(t)*r+side[1]*Math.sin(t)*r]); }
   pts.push(P(0.2*r,0),P(-0.8*r,0)); return pts; }
+// ILS approach (IFR only): pick the runway; the aircraft intercepts the localizer (straight in if it is already in front
+// of the runway, otherwise via a point 12 NM out on the extended centreline) and descends on the glide path
+// ILS intercept plan: cut in at 30° if that meets the localizer at least 6 NM out; otherwise fly to a point 11 NM out and
+// 2.5 NM beside the centreline (on the aircraft's side), turn inbound and intercept at 30° from there. Descend to an
+// altitude below the glide path at the intercept, so the glide path is captured from below as in a real ILS
+function ilsPlan(a,E){ const {R,along,xt}=rwyFrame(a,E), cut=30, ai=along-Math.abs(xt)/Math.tan(cut*D2R);
+  a.app.cut=cut; a.app.slow=false;
+  let dInt;
+  if(ai>=6*NM&&along<30*NM){ a.app.ph='int'; dInt=ai; }
+  else { a.app.ph='pos'; a.app.fd=11*NM; a.app.po=(Math.sign(xt)||1)*2.5*NM; dInt=a.app.fd-2.5*NM/Math.tan(cut*D2R); }
+  const top=Math.round((R.elev+Math.max(5*NM,dInt)/NM*318-300)/100)*100, floor=Math.round((R.elev+1500)/100)*100;
+  a.tgt.alt=clamp(Math.min(a.tgt.alt??a.alt,top),floor,top); }
+function openIls(a){
+  acmKind='ils'; $('acmT').textContent='ILS Approach: '+a.cs; $('acmErr').textContent='';
+  const info=E=>{ const {along,xt}=rwyFrame(a,E); return `${(Math.hypot(along,xt)/NM).toFixed(1)} NM`; };
+  $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">Hangi pist için ILS? Uçak localizer\'ı yakalar, glide path\'e gelince alçalır. İniş için sonra LANDING ver.</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">'+
+    ['03L','03R','21L','21R'].map(E=>`<button class="btn ${E===a.rwy?'pri':''}" data-ils="${E}">ILS RWY ${E}<br><small>${info(E)}</small></button>`).join('')+'</div>';
+  document.querySelectorAll('[data-ils]').forEach(b=>b.onclick=()=>{ const E=b.dataset.ils; $('dlgAcm').hidden=true;
+    if(!a.air||!TR.includes(a)){ toast('Uçak artık havada değil.'); return; }
+    a.rwy=E; cmd2(a,'approach'); ilsPlan(a,E); a.status='ILS '+E+(a.app.ph==='pos'?' · intercept noktasına gidiyor':' · localizer\'a dönüyor'); toast(`${a.cs} cleared ILS approach RWY ${E}`); renderStrips(); renderFMS(); });
+  $('dlgAcm').hidden=false; }
 function openLineup(a,id,hn,hd){
   acmKind='lineup'; $('acmT').textContent='Line-Up: '+a.cs;
   $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">Hangi pist yönüne line-up? (Uçağın bulunduğu pist: '+DATA.runways.find(r=>r.id===id).ends.join('/')+')</div><div style="display:flex;gap:6px">'+
@@ -1307,21 +1346,52 @@ function posDesc(x){
   let h=null,hd=45; for(const n of NODES){ if(!n.hp) continue; const d=dist(p,[n.x,n.y]); if(d<hd){ hd=d; h=n; } }
   if(h) t+=` · ${h.hp} bekleme noktası`;
   return t; }
-// where b is seen from a: ahead / right / left / behind and how far
-function relDesc(a,b){ const r=norm180(brg(a.pos,b.pos)-a.hdg), d=dist(a.pos,b.pos), m=d<1000?Math.round(d/10)*10+' m':(d/NM).toFixed(1)+' NM';
-  return (Math.abs(r)<40?'önünde':Math.abs(r)>140?'arkasında':r>0?'sağında':'solunda')+' '+m; }
-const moveDesc=b=>b.ias>1?`${Math.round(b.ias)} kt gidiyor`:b.path?'bekliyor':'duruyor';
-function gwCands(a){ const L=TR.filter(x=>x!==a&&!x.air&&x.mode!=='crash'&&!(x.mode==='parked'&&!x.path&&!x.tug));
-  const C=gwConflicts([a,...L]).get(a.id)||[];
-  return L.sort((p,q)=>(C.includes(q)-C.includes(p))||dist(a.pos,p.pos)-dist(a.pos,q.pos)).slice(0,4).map(x=>({x,cf:C.includes(x)})); }
-function startGiveWay(a){
-  if(a.air){ toast('Give Way yerdeki uçak/araç için.'); return; }
-  if(!TR.some(x=>x!==a&&!x.air&&x.mode!=='crash')){ toast('Yerde yol verilecek başka uçak/araç yok.'); return; }
-  setMode({k:'gw',a}); }
-function giveWayTo(a,b){
-  if(!b||b===a||b.air){ toast('Yerdeki başka bir uçağa/araca tıkla.'); return; }
-  a.yieldTo=b.id; a.yLast=null; a.blocked=null; GWPAIR.clear(); setMode(null);
-  toast(`${a.cs}, ${csT(b)} için yol veriyor: o geçene kadar bekleyecek`); renderStrips(); renderFMS(); }
+// nearest taxi line to a point (taxiway / apron lane / stand lead-in), for the plain-language descriptions
+function edgeAt(p,max){ let best=null; for(const e of EDGES){ if(e.kind==='runway') continue; for(let k=0;k<e.pts.length-1;k++){ const [q]=projSeg(p,e.pts[k],e.pts[k+1]), d=dist(p,q); if(!best||d<best.d) best={d,e}; } }
+  return best&&best.d<(max||60)?best.e:null; }
+const isApron=E=>E&&E.kind==='taxilane'&&/^APRON/i.test(E.name), isTwy=E=>E&&(E.kind==='taxiway'||(E.kind==='taxilane'&&!isApron(E)));
+const edgeName=E=>!E?'':E.kind==='leadin'?'Park '+E.name.replace(/^STAND\s*/,''):isApron(E)?apronLbl(E.name):E.name;
+// short place name: "Park 113", "A3HP", "Taxiway C", "RWY 03R/21L"
+function posShort(x){ if(x.stand&&!x.path) return 'Park '+x.stand; const p=x.kind==='ac'?nosePt(x):x.pos;
+  let h=null,hd=40; for(const n of NODES){ if(!n.hp) continue; const d=dist(p,[n.x,n.y]); if(d<hd){ hd=d; h=n; } } if(h) return h.hp;
+  const rw=onRwy(x); if(rw) return 'RWY '+rw; const E=edgeAt(p,120); if(!E) return 'taksi yolu dışı';
+  return isTwy(E)?'Taxiway '+E.name:edgeName(E); }
+// where the route ends
+function destOf(x){ const P=x.path; if(!P) return null; const e=P.pts.at(-1);
+  if(P.onEnd==='park'&&P.arg) return 'Park '+P.arg; if(P.onEnd==='lined') return 'RWY '+P.arg+' line-up';
+  let h=null,hd=60; for(const n of NODES){ if(!n.hp) continue; const d=dist(e,[n.x,n.y]); if(d<hd){ hd=d; h=n; } }
+  if(h) return h.hp+(h.hpType==='runway'&&h.hpRwy?' (RWY '+(x.rwy&&physOf(x.rwy)===h.hpRwy?x.rwy:h.hpRwy)+' bekleme noktası)':'');
+  let st=null,sd=30; for(const id in STANDS){ const d=dist(e,STANDS[id].xy); if(d<sd){ sd=d; st=id; } } if(st) return 'Park '+st;
+  const E=edgeAt(e,80); return E?(isTwy(E)?'Taxiway '+E.name:edgeName(E)):'yolun sonu'; }
+// what it is doing now, in plain words: "Taxiway C'de 15 kt gidiyor · 120 m sonra A'ya dönecek"
+function doingDesc(x){
+  if(x.mode==='parked'&&!x.path) return (x.tug?'Pushback için hazırlanıyor · ':'')+'Park '+(x.stand||'')+'\'te duruyor';
+  if(x.mode==='push') return 'Pushback yapıyor'+(x.from?' ('+x.from+')':'');
+  if(x.mode==='lined') return 'Pistte, RWY '+(x.lineEnd||x.rwy)+' line-up yaptı, kalkış bekliyor';
+  if(x.mode==='tkof') return 'Kalkış koşusunda'; if(x.mode==='rollout') return 'İniş koşusunda';
+  const p=x.kind==='ac'?nosePt(x):x.pos, rw=onRwy(x), E=edgeAt(p,80), here=rw?'RWY '+rw+' üzerinde':E?(isTwy(E)?E.name+' taksi yolunda':E.kind==='leadin'?edgeName(E)+' çizgisinde':edgeName(E)+' içinde'):'taksi yolu dışında';
+  if(!x.path) return here+' duruyor'+(x.blocked?' (karşı trafik, yeni talimat bekliyor)':' (talimat bekliyor)');
+  let t;
+  if(x.hs&&x.ias<0.5) t=(x.hs.hp||here)+'\'de RWY '+rwLabel(x.hs.rwy)+' önünde bekliyor (geçiş izni gerekli)';
+  else if(x.ias<0.5) t=here+' duruyor'+(x.waitMsg?' · '+x.waitMsg:'');
+  else t=here+' '+Math.round(x.ias)+' kt gidiyor';
+  // next turn onto another taxiway / into an apron
+  if(E&&!rw){ const P=x.path, end=P.cum.at(-1), nm=edgeName(E);
+    for(let d=20;d<=700&&P.s+d<end;d+=10){ const F=edgeAt(pathPos(P,P.s+d)[0],15); if(!F||F.kind==='runway'||edgeName(F)===nm) continue;
+      if(F.kind==='leadin') continue; t+=` · ${Math.round(d/10)*10} m sonra ${isTwy(F)?F.name+' taksi yoluna dönecek':edgeName(F)+' alanına giriyor'}`; break; } }
+  return t; }
+function gwCands(){ return TR.filter(x=>!x.air&&x.mode!=='crash'&&!(x.mode==='parked'&&!x.path&&!x.tug)); }
+function startGiveWay(){
+  if(gwCands().length<2){ toast('Give Way için yerde hareket eden en az iki uçak/araç olmalı.'); return; }
+  const nums={}; for(const x of TR) if(x.gwN&&!x.air&&(x.yieldTo||TR.some(t=>t.yieldTo===x.id))) nums[x.id]=x.gwN;   // keep the numbers given before
+  setMode({k:'gw',nums}); }
+// order = [1, 2, 3 ...]: number N waits for number N-1 at the crossing / merge, then carries on by itself
+setInterval(()=>{ if(!MODE||MODE.k!=='gw') return; document.querySelectorAll('#mode [data-gwd]').forEach(e=>{ const x=TR.find(t=>t.id===e.dataset.gwd); if(x) e.textContent=doingDesc(x); }); },1000);   // live text while the list is open
+function applyGiveWay(O){ if(O.length<2){ toast('En az iki uçak seç: önce geçecek 1, yol verecek 2.'); return; }
+  for(const x of O){ x.yieldTo=null; x.gwN=null; }
+  O.forEach((x,i)=>{ x.gwN=i+1; x.yLast=null; x.blocked=null; if(i) x.yieldTo=O[i-1].id; });
+  GWPAIR.clear(); setMode(null);
+  toast('Give Way: '+O.map((x,i)=>`${i+1}. ${x.cs}`).join(' · ')+` (${O.slice(1).map((x,i)=>`${x.cs} → ${O[i].cs}'e yol verir`).join(', ')})`,6000); renderStrips(); renderFMS(); }
 // airborne sequencing: number N follows number N-1 to the same runway (speed control on approach, base held until the one ahead has turned base)
 function openSeq(){
   const g=TR.filter(x=>x.kind==='ac'&&x.air&&x.mode!=='crash'); if(g.length<2){ toast('Havada sıralama için en az iki uçak havada olmalı.'); return; }
@@ -1557,12 +1627,14 @@ function draw(){
   for(const a of TR){ if(!a.yieldTo||a.air) continue; const b=TR.find(t=>t.id===a.yieldTo); if(!b) continue; const p=S(a.pos), q=S(b.pos);
     ctx.save(); ctx.strokeStyle='#ff9f1a'; ctx.lineWidth=2; ctx.setLineDash([6,5]); ctx.beginPath(); ctx.moveTo(p[0],p[1]); ctx.lineTo(q[0],q[1]); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle='#ff9f1a'; ctx.font='bold 11px system-ui'; ctx.fillText('YOL VER',(p[0]+q[0])/2+4,(p[1]+q[1])/2-4); ctx.restore(); }
-  if(MODE&&MODE.k==='gw'){ const t=performance.now()/300, A=MODE.a, pa=S(A.pos); ctx.save();
-    ctx.strokeStyle='#00e5ff'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(pa[0],pa[1],22,0,7); ctx.stroke();
-    (MODE.L||[]).forEach((b,i)=>{ const q=S(b.pos), r=20+3*Math.sin(t+i); ctx.strokeStyle='#ff9f1a'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(q[0],q[1],r,0,7); ctx.stroke();
-      const lb=`${i+1}. ${csT(b)}`; ctx.font='bold 13px system-ui'; const w=ctx.measureText(lb).width+10;
-      ctx.fillStyle='rgba(20,12,0,.85)'; ctx.fillRect(q[0]+r+2,q[1]-r-16,w,18); ctx.fillStyle='#ffb347'; ctx.fillText(lb,q[0]+r+7,q[1]-r-3); });
+  const gwBadge=(q,n,col)=>{ ctx.fillStyle=col; ctx.beginPath(); ctx.arc(q[0]+20,q[1]-20,11,0,7); ctx.fill(); ctx.fillStyle='#fff'; ctx.font='bold 14px system-ui'; ctx.textAlign='center'; ctx.fillText(String(n),q[0]+20,q[1]-15); ctx.textAlign='left'; };
+  if(MODE&&MODE.k==='gw'){ const t=performance.now()/300, N=MODE.nums; ctx.save();
+    gwCands().forEach((b,i)=>{ const q=S(b.pos), n=N[b.id], hl=MODE.hl===b.id;
+      if(!n){ const r=18+3*Math.sin(t+i); ctx.strokeStyle=hl?'#fff':'#ff9f1a'; ctx.lineWidth=hl?4:2.5; ctx.beginPath(); ctx.arc(q[0],q[1],r,0,7); ctx.stroke(); }
+      else { ctx.strokeStyle=hl?'#fff':n===1?'#3ddc84':'#ffb347'; ctx.lineWidth=hl?4:3; ctx.beginPath(); ctx.arc(q[0],q[1],20,0,7); ctx.stroke(); gwBadge(q,n,n===1?'#1f9d55':'#d9822b'); }
+      ctx.font='bold 12px system-ui'; const lb=csT(b), w=ctx.measureText(lb).width+8; ctx.fillStyle='rgba(8,14,26,.85)'; ctx.fillRect(q[0]-w/2,q[1]+24,w,17); ctx.fillStyle=hl?'#fff':'#ffd58a'; ctx.fillText(lb,q[0]-w/2+4,q[1]+37); });
     ctx.restore(); }
+  else for(const a of TR){ if(a.air||!a.gwN) continue; const active=a.yieldTo||TR.some(t=>t.yieldTo===a.id); if(!active){ a.gwN=null; continue; } gwBadge(S(a.pos),a.gwN,a.gwN>1?'#d9822b':'#1f9d55'); }
   // scale bar text
   const nmPx=NM*s; document.getElementById('scale').textContent=nmPx>40?`1 NM = ${Math.round(nmPx)} px`:`${Math.round(100/nmPx)} NM / 100 px`;
   requestAnimationFrame(draw);
@@ -1581,8 +1653,9 @@ function click(e){
   if(MODE&&MODE.k==='route'){ const [n,d]=nearestNode(w); if(d*view.s>24){ toast('Bir rota noktasına (pembe/yeşil) tıkla.'); return; } MODE.picks.push(n); rebuildRoute(MODE); setMode(MODE); return; }
   if(MODE&&(MODE.k==='tdz'||MODE.k==='short')){ let b=null,bd=30; for(const d of tdzOf(MODE.E)){ const q=S(tdzPt(MODE.E,d)), dd=Math.hypot(q[0]-mx,q[1]-my); if(dd<bd){ bd=dd; b=d; } } if(b){ if(MODE.k==='short') shortApp(MODE.a,MODE.E,b); else clearLand(MODE.a,MODE.E,b); } else toast('Pist üzerindeki touchdown işaretlerinden birini seç.'); return; }
   if(MODE&&MODE.k==='meas'){ const P=MODE.pts; if(P.length<2) P.push(w); else { const i=dist(P[0],w)<dist(P[1],w)?0:1; P[i]=w; } setMode(MODE); return; }
-  if(MODE&&MODE.k==='gw'){ let b=null,bd=30; for(const x of TR){ if(x===MODE.a||x.air||x.mode==='crash') continue; const q=S(x.pos), d=Math.hypot(q[0]-mx,q[1]-my); if(d<bd){ bd=d; b=x; } }
-    if(b) giveWayTo(MODE.a,b); else toast('Yol verilecek uçağa/araca tıkla (turuncu halkalı olanlar en yakınlar).'); return; }
+  if(MODE&&MODE.k==='gw'){ let b=null,bd=30; for(const x of gwCands()){ const q=S(x.pos), d=Math.hypot(q[0]-mx,q[1]-my); if(d<bd){ bd=d; b=x; } }
+    if(!b){ toast('Yerde hareket eden bir uçağa/araca tıkla.'); return; }
+    const N=MODE.nums; if(N[b.id]) delete N[b.id]; else { const u=new Set(Object.values(N)); let k=1; while(u.has(k)) k++; N[b.id]=k; } setMode(MODE); return; }
   if(MODE&&MODE.k==='tele'){ const a=MODE.a; let p=w, h=a.hdg; if(!a.air){ const sn=snapGround(w,a.hdg); if(!sn){ toast('Yerdeki uçak/araç taksi yoluna ya da piste en fazla 150 m uzağa konabilir.'); return; } p=a.kind==='ac'?fromNose(a.type,sn.pos,sn.hdg):sn.pos; h=sn.hdg; }
     a.pos=p; a.hdg=h; a.path=null; a.rep=(a.rep||0)+1; if(!a.air){ a.mode='stopped'; a.stand=null; a.ias=0; } a.status='Yeniden konumlandı'; setMode(null); renderStrips(); renderFMS(); return; }
   if(MODE&&MODE.k==='place'){ const [lat,lon]=l2g(w[0],w[1]); const f=MODE.f; document.getElementById(f+'Lat').value=lat.toFixed(5); document.getElementById(f+'Lon').value=lon.toFixed(5); setMode(null);
@@ -1605,7 +1678,7 @@ function renderStrips(){
     return `<div class="strip ${c} ${a===SEL?'sel':''} ${a.frozen?'frozen':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
       <span class="cs">${a.cs}</span><span class="r">${a.kind==='veh'?a.type:a.type+' '+a.rules}</span>
       <span class="m">${a.kind==='veh'?'':`${a.adep||'----'}→${a.ades||'----'} ${a.rwy}`}</span><span class="r">${a.kind==='veh'?'':a.ssr}</span>
-      <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}${a.gw!=null&&!a.air?` · <b style="color:#fbbf24">GW ${a.gw}</b>`:''}${a.yieldTo&&!a.air?` · <b style="color:#fbbf24">⚠ Yol ver: ${(TR.find(t=>t.id===a.yieldTo)||{}).cs||''}</b>`:''}</span></div>
+      <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}${a.gw!=null&&!a.air?` · <b style="color:#fbbf24">GW ${a.gw}</b>`:''}${a.yieldTo&&!a.air?` · <b style="color:#fbbf24">GW ${a.gwN||''} ⚠ ${(TR.find(t=>t.id===a.yieldTo)||{}).cs||''}'e yol ver</b>`:a.gwN&&!a.air&&TR.some(t=>t.yieldTo===a.id)?` · <b style="color:#3ddc84">GW ${a.gwN} önce geçer</b>`:''}</span></div>
       <button class="frz" data-frz="${a.id}" title="${a.frozen?'Devam ettir':'Bu uçağı durdur'}">${a.frozen?'<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>':'<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/></svg>'}</button><div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
   el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'');
   el.querySelectorAll('.strip').forEach(s=>s.onclick=()=>select(TR.find(a=>a.id===s.dataset.id)));
@@ -1652,6 +1725,7 @@ function tile(k){
     sid:`<rect width="36" height="36" fill="#2a5f9e"/>${plane(16,22,-90,1.2)}<text x="25" y="11" font-size="8" font-weight="700" fill="#fff" text-anchor="middle">SID</text>`,
     enroute:`<rect width="36" height="36" fill="#2a5f9e"/>${plane(18,18,0,1.3)}<path d="M2 18h5" stroke="#fff" stroke-dasharray="2 2"/>`,
     holding:`<rect width="36" height="36" fill="#2a5f9e"/><rect x="9" y="6" width="18" height="24" rx="9" fill="none" stroke="#fff" stroke-width="2"/>${plane(18,18,-90,0.9)}`,
+    ils:`<rect width="36" height="36" fill="#14365e"/><text x="18" y="12" font-size="11" font-weight="800" fill="#fff" text-anchor="middle" font-family="system-ui">ILS</text><path d="M15 35l3-11 3 11z" fill="#8a8f96"/><path d="M4 15L17 25M32 15L19 25" stroke="#ff6ad5" stroke-width="1.8"/><path d="M18 15v8" stroke="#ff6ad5" stroke-width="1.2" stroke-dasharray="2 1.5"/>`,
     approach:`<rect width="36" height="22" fill="${sky}"/><rect y="22" width="36" height="14" fill="${gnd}"/><path d="M0 30l36 0" stroke="#ddd" stroke-width="3"/>${plane(16,12,18,1.1)}`,
     star:`<rect width="36" height="36" fill="#2a5f9e"/>${plane(14,24,-90,1.1)}<rect x="18" y="4" width="16" height="9" fill="#fff"/><text x="26" y="11" font-size="7" font-weight="700" fill="#2a5f9e" text-anchor="middle">STAR</text>`,
     landing:`<rect width="36" height="36" fill="#5d9a4a"/><path d="M6 32L30 4" stroke="#bbb" stroke-width="6"/>${plane(18,18,-50,1)}`,
@@ -1826,7 +1900,7 @@ document.querySelectorAll('[data-acm]').forEach(b=>b.onclick=()=>{ const a=SEL; 
     alt:['Altitude',`<label>Altitude (ft)<input id="m1" type="number" step="100" value="${Math.round(a.tgt?a.tgt.alt:a.alt)}"></label>`]}[acmKind];
   $('acmT').textContent=T[0]; $('acmBody').innerHTML=T[1]; $('acmErr').textContent=''; $('dlgAcm').hidden=false; $('m1').focus(); });
 $('acmX').onclick=()=>$('dlgAcm').hidden=true;
-$('acmGo').onclick=()=>{ if(acmKind==='lineup'){ $('acmErr').textContent='Bir pist yönü seç.'; return; }
+$('acmGo').onclick=()=>{ if(acmKind==='lineup'||acmKind==='ils'){ $('acmErr').textContent='Bir pist yönü seç.'; return; }
   if(acmKind==='lub'){ const a=SEL, L=a&&a._lub; if(!L||!L.x){ $('acmErr').textContent='Arkasından girilecek trafiği seç.'; return; }
     const b=TR.find(t=>t.id===L.x); a.luWait={E:L.E,id:L.id,hn:L.hn,hd:L.hd,x:L.x,dep:!!(b&&!b.air)}; a.rwy=L.E; a.blocked=null;
     a.status=`Behind ${b?b.cs:''}, line-up ${L.E} and wait · bekliyor`; $('dlgAcm').hidden=true; toast(`${a.cs}: behind ${b?b.cs:''}, line up RWY ${L.E} and wait`); renderStrips(); renderFMS(); return; }
@@ -2275,7 +2349,7 @@ renderFMS=function(){ _renderFMS(); if(!NEWP) return; const a=SEL, el=$('fms');
 // icons that don't apply right now are dimmed; vehicles only see their own commands
 const VEHK=['taxi','taxistop','teleport','park','giveway','cross'];
 function iconAvail(){ const a=SEL; if(!a) return; document.querySelectorAll('#icons .ic').forEach(b=>{ const k=b.dataset.k, it=ICONS.find(i=>i[0]===k), c=it?it[2]:'any';
-  b.hidden=a.kind==='veh'&&!VEHK.includes(k); b.classList.toggle('na',a.kind==='ac'&&((c==='air'&&!a.air)||(c==='gnd'&&a.air))); }); }
+  b.hidden=(a.kind==='veh'&&!VEHK.includes(k))||(k==='ils'&&a.kind==='ac'&&a.rules!=='I');   /* ILS: IFR aircraft only */ b.classList.toggle('na',a.kind==='ac'&&((c==='air'&&!a.air)||(c==='gnd'&&a.air))); }); }
 const _build=buildIcons; buildIcons=function(){ _build(); if(NEWP) iconAvail(); };
 
 // ---------- show / hide, drag, toggle ----------
@@ -2289,7 +2363,7 @@ try{ const p=JSON.parse(localStorage.getItem(POSKEY)||'null'); if(p){ np.style.l
   H.addEventListener('pointermove',e=>{ if(!d) return; np.style.left=(d.l+e.clientX-d.x)+'px'; np.style.top=(d.t+e.clientY-d.y)+'px'; clampPos(); });
   H.addEventListener('pointerup',()=>{ if(!d) return; d=null; try{ localStorage.setItem(POSKEY,JSON.stringify([np.offsetLeft,np.offsetTop])); }catch(e){} }); }
 // keep the map's instruction bar (route picking, landing clearance...) out from under the panel
-setInterval(()=>{ const m=$('mode'); if(!NEWP||np.hidden){ m.style.top=''; return; } const W=$('mapwrap').clientWidth, ml=(W-m.offsetWidth)/2;
+setInterval(()=>{ const m=$('mode'); if(!NEWP||np.hidden||np.style.visibility==='hidden'){ m.style.top=''; return; } const W=$('mapwrap').clientWidth, ml=(W-m.offsetWidth)/2;
   const overlap=np.offsetLeft<ml+m.offsetWidth&&np.offsetLeft+np.offsetWidth>ml&&np.offsetTop<60; m.style.top=overlap?(np.offsetTop+np.offsetHeight+8)+'px':''; },250);
 function apply(){ document.body.classList.toggle('np',NEWP); $('mNP').textContent=NEWP?'↩ Eski görünüm':'▦ Yeni panel';
   if(NEWP){ MOV.forEach(m=>$(m.to).insertBefore(m.el,m.to==='npPf'?$('npVb'):null)); EXTRA.forEach(x=>{ if(!ICONS.some(i=>i[0]===x[0])) ICONS.push(x); }); }
