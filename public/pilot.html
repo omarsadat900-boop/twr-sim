@@ -57,6 +57,11 @@
   .strip .frz{display:grid;place-items:center;background:#0f1b2e;border:0;border-left:1px solid #24395c;color:#cfe3f5;font-size:14px;cursor:pointer;padding:0}
   .strip .frz:hover{background:#24395c;color:#fff}
   .strip.frozen{opacity:.75;background:repeating-linear-gradient(135deg,#16263f 0 8px,#1b2c47 8px 16px)} .strip.frozen .frz{background:#b45309;color:#fff}
+  /* parked decoration aircraft: a different colour so they never mix with the real traffic */
+  .strip.deco{background:#1f1b2e;border-color:#3b3156;min-height:40px;opacity:.9} .strip.deco .bar{background:#a78bfa} .strip.deco .cs{color:#d8ccff;font-size:13px} .strip.deco.sel{background:#2a2342}
+  .strip.deco .st{background:#4c3d7a} .strip .del{display:grid;place-items:center;background:#1a1528;border:0;border-left:1px solid #3b3156;color:#fca5a5;cursor:pointer;padding:0;font-size:14px} .strip .del:hover{background:#7f1d1d;color:#fff}
+  .decoHead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:8px 0 2px;color:#c4b5fd} .decoHead .sub{margin:0;color:#c4b5fd}
+  .decoHead button{font:600 11px system-ui,sans-serif;background:#2a2342;color:#fca5a5;border:1px solid #3b3156;border-radius:6px;padding:3px 8px;cursor:pointer} .decoHead button:hover{background:#7f1d1d;color:#fff}
   .strip .st.air{background:#1d4ed8} .strip .st.gnd{background:#15803d} .strip .st.veh{background:#475569}
   /* commands (under strips) */
   .fms{background:#0c2a3c;border:1px solid #2f6f8c;border-radius:10px;padding:8px;font:12px ui-monospace,Menlo,monospace}
@@ -1773,7 +1778,7 @@ function draw(){
       ctx.beginPath(); ctx.moveTo(0,-18); ctx.lineTo(2,-14); ctx.lineTo(2,-4); ctx.lineTo(17,3); ctx.lineTo(17,6); ctx.lineTo(2,2); ctx.lineTo(2,11); ctx.lineTo(6,15); ctx.lineTo(6,17); ctx.lineTo(0,15.5); ctx.lineTo(-6,17); ctx.lineTo(-6,15); ctx.lineTo(-2,11); ctx.lineTo(-2,2); ctx.lineTo(-17,6); ctx.lineTo(-17,3); ctx.lineTo(-2,-4); ctx.lineTo(-2,-14); ctx.closePath(); ctx.fill();
       if(a.tug&&a.tug.ph!=='leave'){ ctx.fillStyle='#f2b705'; ctx.fillRect(-3,-25,6,7); ctx.strokeStyle='#000'; ctx.lineWidth=0.6/k; ctx.strokeRect(-3,-25,6,7); }   // pushback tug on the nose
       ctx.restore();
-      ctx.fillStyle=sel?'#00e5ff':'#9cff5a'; ctx.font='bold 11px ui-monospace,Menlo,monospace'; ctx.fillText(a.cs,q[0]+12,q[1]-8);
+      ctx.fillStyle=sel?'#00e5ff':a.deco?'#b9a6f5':'#9cff5a'; ctx.font=(a.deco?'':'bold ')+'11px ui-monospace,Menlo,monospace'; ctx.fillText(a.cs,q[0]+12,q[1]-8);
       continue; }
     // airborne / zoomed out: radar symbol + history dots + leader + label
     const col=sel?'#00e5ff':'#9cff5a'; ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=1.5;
@@ -1843,7 +1848,12 @@ function stripClass(a){ if(a.kind==='veh') return 'veh'; if(a.adep==='LTAC') ret
 function renderStrips(){
   const el=document.getElementById('strips'); document.getElementById('nStr').textContent=TR.length;
   if(!TR.length){ el.innerHTML='<div class="empty">Henüz trafik yok. Sol üstteki menüden <b>Add aircraft</b> veya <b>Add vehicle</b> seç.</div>'; return; }
-  const ac=TR.filter(a=>a.kind==='ac'), vh=TR.filter(a=>a.kind==='veh');
+  TR.forEach(a=>{ if(a.deco&&a.mode!=='parked'){ a.deco=false; if(a.ssr==='----') a.ssr=ssrNext(); } });   // given an instruction: now a normal aircraft
+  const ac=TR.filter(a=>a.kind==='ac'&&!a.deco), vh=TR.filter(a=>a.kind==='veh'), dc=TR.filter(a=>a.deco);
+  const DEL='<svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+  const deco=a=>`<div class="strip deco ${a===SEL?'sel':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
+      <span class="cs">${a.cs}</span><span class="r">${a.type}</span><span class="m" style="grid-column:1/-1">Park ${a.stand} · motor kapalı</span></div>
+      <button class="del" data-del="${a.id}" title="Bu park uçağını sil">${DEL}</button><div class="st">${ICO_PLANE}</div></div>`;
   const one=a=>{ const c=stripClass(a), stc=a.kind==='veh'?'veh':a.air?'air':a.mode==='parked'?'':'gnd';
     return `<div class="strip ${c} ${a===SEL?'sel':''} ${a.frozen?'frozen':''}" data-id="${a.id}"><div class="bar"></div><div class="body">
       <span class="cs">${a.cs}</span><span class="r">${a.kind==='veh'?a.type:a.type+' '+a.rules}</span>
@@ -1851,12 +1861,47 @@ function renderStrips(){
       ${a.kind!=='veh'&&(a.eta||a.rfl)?`<span class="m xi" style="grid-column:1/-1">${a.eta?`ETO <b>${a.eta}</b>`:''}${a.eta&&a.rfl?' · ':''}${a.rfl?`RFL <b>${a.rfl}</b>`:''}</span>`:''}
       <span class="m" style="grid-column:1/-1">${a.frozen?'<b style="color:#fbbf24">⏸ DURDURULDU</b> · ':''}${a.status||''}${a.seq!=null&&a.air?` · <b>#${a.seq}</b>`:''}${a.gw!=null&&!a.air?` · <b style="color:#fbbf24">GW ${a.gw}</b>`:''}${a.yieldTo&&!a.air?` · <b style="color:#fbbf24">⚠ Yol ver: ${(TR.find(t=>t.id===a.yieldTo)||{}).cs||''}</b>`:''}</span></div>
       <button class="frz" data-frz="${a.id}" title="${a.frozen?'Devam ettir':'Bu uçağı durdur'}">${a.frozen?'<svg viewBox="0 0 16 16" width="14" height="14"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>':'<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/><rect x="9.5" y="2.5" width="3" height="11" rx=".6" fill="currentColor"/></svg>'}</button><div class="st ${stc}">${a.kind==='veh'?ICO_CAR:ICO_PLANE}</div></div>`; };
-  el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'');
+  el.innerHTML=ac.map(one).join('')+(vh.length?'<div class="sub" style="margin:6px 0 2px">Yer araçları</div>'+vh.map(one).join(''):'')
+    +(dc.length?`<div class="decoHead"><span class="sub">Park uçakları (${dc.length})</span><button id="decoAll" title="Tüm park uçaklarını sil">Hepsini sil</button></div>`+dc.map(deco).join(''):'');
+  el.querySelectorAll('.del').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const a=TR.find(x=>x.id===b.dataset.del); if(a) removeDeco([a]); });
+  const da=document.getElementById('decoAll'); if(da) da.onclick=()=>removeDeco(TR.filter(x=>x.deco));
   el.querySelectorAll('.strip').forEach(s=>s.onclick=()=>select(TR.find(a=>a.id===s.dataset.id)));
   // per-aircraft pause / run: freezes only this aircraft (in the air it holds its position, heading and level), the rest of the scenario keeps running
   el.querySelectorAll('.frz').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const a=TR.find(x=>x.id===b.dataset.frz); if(!a) return; a.frozen=!a.frozen; renderStrips(); if(a===SEL) renderFMS(); });
 }
 function select(a){ SEL=a||null; renderStrips(); renderFMS(); }
+
+// ======================================================================
+//  parked aircraft (decoration): 3 random VFR aircraft on each of 3 random aprons when the pilot screen opens.
+//  They sit on real stands with engines off. Their strips are purple, at the bottom of the list, with a delete
+//  button. Once the instructor gives one an instruction (pushback, taxi...) it turns into a normal aircraft.
+// ======================================================================
+// Every session: 3 random aprons, 3 random VFR aircraft on each (different aprons and aircraft each time).
+const DECO_TYPES=['C172','C172','C172','BE40','BE40','GLF4','GLF5','DH8D'], DECO_DEST=['LTAB','LTBJ','LTFM','LTAI','LTBS','LTCG','LTFE','LTAF','LTAN','LTCE'];
+const pick=a=>a[Math.floor(Math.random()*a.length)], shuffle=a=>{ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
+function decoPlan(){
+  const all=Object.values(STANDS), by={}; all.forEach(s=>(by[s.apron]=by[s.apron]||[]).push(s));
+  const gap=s=>Math.min(...all.filter(o=>o!==s).map(o=>dist(o.xy,s.xy)));   // room to the next stand
+  const used=new Set(), plan=[];
+  for(const ap of shuffle(Object.keys(by).filter(k=>by[k].length>=3)).slice(0,3)){ const got=[];
+    for(const s of shuffle(by[ap].slice())){ if(got.length>=3) break; if(got.some(o=>dist(o.xy,s.xy)<36)) continue;
+      let type=pick(DECO_TYPES); if(TYPES[type].span>gap(s)-4) type='C172';
+      let cs; do{ cs='TC'+Array.from({length:3},()=>String.fromCharCode(65+Math.floor(Math.random()*26))).join(''); }while(used.has(cs)); used.add(cs);
+      got.push(s); plan.push([s.id,cs,type,pick(DECO_DEST)]); } }
+  return plan; }
+let decoDone=false;
+function spawnDeco(others){
+  if(decoDone) return; decoDone=true;
+  const theirs=[]; for(const k in (others||{})) (others[k]||[]).forEach(t=>theirs.push(t));
+  if(theirs.some(t=>t.deco)) return;            // another pilot already put the parked aircraft out: don't double them
+  const keepSsr=nextSsr, keepSel=SEL;
+  for(const [st,cs,type,ades] of decoPlan()){ const s=STANDS[st]; if(!s||!TYPES[type]) continue;
+    if(TR.some(a=>a.stand===st||dist(a.pos,s.xy)<30)||theirs.some(t=>t.pos&&dist(t.pos,s.xy)<30)) continue;
+    const a=addAircraft({cs,type,adep:'LTAC',ades,ssr:'----',pos:fromNose(type,s.xy,s.hdg),hdg:s.hdg,alt:ELEV,spd:0,stand:s.id});
+    a.deco=true; a.status='Park '+s.id; }
+  nextSsr=keepSsr; select(keepSel); broadcast(true); }
+function removeDeco(list){ if(!list.length) return; list.forEach(a=>{ const i=TR.indexOf(a); if(i>=0) TR.splice(i,1); if(SEL===a) SEL=null; });
+  toast(list.length===1?list[0].cs+' silindi':list.length+' park uçağı silindi'); renderStrips(); renderFMS(); broadcast(true); }
 function renderFMS(){
   const el=document.getElementById('fms'), a=SEL;
   document.getElementById('pat').hidden=!(a&&a.kind==='ac'&&a.air); document.getElementById('gaMenu').hidden=!(a&&a.kind==='ac'&&a.air); { const ga=!!(a&&a.ga); const T=document.getElementById('gaT'); T.textContent=ga?'After Go-Around':'Uçuş kontrolü (IAS / ALT / HDG)'; T.style.color=ga?'#ffb547':''; document.getElementById('gaRe').hidden=!ga; }
@@ -2201,7 +2246,7 @@ function broadcast(force){ const now=Date.now(); if(!force&&now-lastB<50) return
   const msg={t:'state',wx:{inp:WX.inp,cur:WX.cur,hist:WX.hist.slice(-600),active:activeRwy},
     sb:Object.keys(SBOFF), traffic:TR.map(a=>{ let v=[0,0],vz=0; if(a._bp){ const dt=(now-a._bt)/1000; if(dt>0.02){ v=[(a.pos[0]-a._bp[0])/dt,(a.pos[1]-a._bp[1])/dt]; vz=(a.alt-a._ba)/dt; } }
       a._bp=a.pos.slice(); a._ba=a.alt; a._bt=now;
-      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
+      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
   const wxDue=force||now-lastWxB>=1000; if(wxDue) lastWxB=now; else delete msg.wx;   // the full weather block (600-sample history) only once a second
   try{ bc&&bc.postMessage(msg); }catch(e){}
   if(NET.on) NET.sendState(wxDue?{wx:{inp:WX.inp},wxc:WX.cur,traffic:msg.traffic,sb:msg.sb}:{wxc:WX.cur,traffic:msg.traffic,sb:msg.sb});
@@ -2216,12 +2261,14 @@ addEventListener('keydown',e=>{ if(e.code==='Space'&&!/INPUT|SELECT|TEXTAREA/.te
 addEventListener('keyup',e=>{ if(e.code==='Space') setPTT(false); });
 
 NET.start({role:'pilot', ui:{fstate, ptt:$('pPtt'), tel:$('pTel'), who:$('peers'), count:$('nWho')}, toast:m=>toast(m),
-  onState:st=>{ const r=st&&st.wx&&st.wx.inp; if(r&&(r.v||0)>(WX.inp.v||0)){ Object.assign(WX.inp,r); WX.tick(0); renderAWOS(); if(!$('wxin').contains(document.activeElement)) buildWxInputs(); } } });   // only a NEWER change from another instructor wins
+  onState:(st,from)=>{ if(!from&&st&&!decoDone) setTimeout(()=>spawnDeco(st.traffic),300);
+    const r=st&&st.wx&&st.wx.inp; if(r&&(r.v||0)>(WX.inp.v||0)){ Object.assign(WX.inp,r); WX.tick(0); renderAWOS(); if(!$('wxin').contains(document.activeElement)) buildWxInputs(); } } });   // only a NEWER change from another instructor wins
 // toast
 let toastT=0; function toast(m){ const t=$('toast'); t.textContent=m; t.style.opacity=1; clearTimeout(toastT); toastT=setTimeout(()=>t.style.opacity=0,3500); }
 
 // boot
 resize(); buildWxInputs(); for(let i=0;i<5;i++) WX.tick(1); renderAWOS(); renderStrips(); renderFMS();
+if(!NET.server) spawnDeco(null); else setTimeout(()=>spawnDeco(null),6000);   // on the server: after the welcome (so a second pilot sees the first one's), else after 6 s
 requestAnimationFrame(draw); requestAnimationFrame(drawPFD);
 window.__sim={setSimX,get SIMX(){return SIMX},toScreen:p=>S(p),TR,RW,NODES,EDGES,STANDS,addAircraft,addVehicle,cmd,select,setMode,rebuildRoute,commitRoute,simStep,view,WX,joinPattern,patCmd,straightIn,clearLand,gaCmd,lightsOf,SBOFF,setNight,PATV,patLegs,dijkstra,nearestNode,RWP,rwyX,rwyGates,onRwy,openCross,get MODE(){return MODE;}};
 </script>
