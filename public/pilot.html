@@ -1503,6 +1503,18 @@ const GEOL=GEO.countries.map(c=>({tr:c.tr,n:c.n,r:c.r.map(r=>r.map(([lon,lat])=>
 const APL=GEO.airports.map(a=>({c:a.c,p:g2l(a.lat,a.lon)}));
 function poly(pts){ ctx.beginPath(); pts.forEach((p,i)=>{ const q=S(p); i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]); }); ctx.closePath(); }
 function line(pts){ ctx.beginPath(); pts.forEach((p,i)=>{ const q=S(p); i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]); }); }
+// radar-style history dots (pilot screen only): one sample every TRAIL_DT sim seconds, last TRAIL_N kept
+const TRAIL=new Map(), TRAIL_N=6, TRAIL_DT=3; let trailLast=performance.now(), trailAcc=0;
+function trailSample(){ const now=performance.now(), dt=Math.min(1,(now-trailLast)/1000); trailLast=now; if(typeof PAUSED!=='undefined'&&PAUSED) return;
+  trailAcc+=dt*(typeof SIMX==='number'?SIMX:1); if(trailAcc<TRAIL_DT) return; trailAcc=0;
+  const ids=new Set(); for(const a of TR){ if(a.kind!=='ac') continue; ids.add(a.id); let t=TRAIL.get(a.id); if(!t){ t=[]; TRAIL.set(a.id,t); }
+    if(t.length&&dist(t[t.length-1],a.pos)>3*NM) t.length=0;   // teleported: start fresh
+    if(!t.length||dist(t[t.length-1],a.pos)>2) t.push(a.pos.slice()); else t.shift();   // standing still: dots fade away
+    while(t.length>TRAIL_N) t.shift(); }
+  for(const id of TRAIL.keys()) if(!ids.has(id)) TRAIL.delete(id); }
+// draggable data labels: screen-pixel offset per aircraft
+const LBLOFF=new Map(), LBLHIT=[]; let LDRAG=null;
+function lblHit(e){ const r=canvas.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top; for(let i=LBLHIT.length-1;i>=0;i--){ const b=LBLHIT[i]; if(mx>=b.x&&mx<=b.x+b.w&&my>=b.y&&my<=b.y+b.h) return b; } return null; }
 function draw(){
   ctx.fillStyle='#121a20'; ctx.fillRect(0,0,CW,CH);
   const s=view.s;
@@ -1592,6 +1604,7 @@ function draw(){
     P.forEach(q=>{ ctx.beginPath(); ctx.arc(q[0],q[1],6,0,7); ctx.fill(); });
     if(P.length===2){ const d=dist(MODE.pts[0],MODE.pts[1])/NM, mx=(P[0][0]+P[1][0])/2, my=(P[0][1]+P[1][1])/2, t=d.toFixed(2)+' NM'; ctx.font='bold 13px ui-monospace,Menlo,monospace'; const tw=ctx.measureText(t).width; ctx.fillStyle='rgba(0,0,0,.75)'; ctx.fillRect(mx-tw/2-6,my-22,tw+12,20); ctx.fillStyle='#ffd24a'; ctx.fillText(t,mx-tw/2,my-7); } }
   // traffic
+  trailSample(); LBLHIT.length=0;
   for(const a of TR){
     const q=S(a.pos), sel=a===SEL;
     if(a.mode==='crash'){ const t=performance.now()/120; for(let k=0;k<6;k++){ const r=6+4*Math.sin(t+k*1.7); ctx.fillStyle=k%2?'rgba(255,120,0,.85)':'rgba(255,220,60,.85)'; ctx.beginPath(); ctx.arc(q[0]+Math.sin(k*2.1+t*0.3)*6,q[1]-k*2-Math.abs(Math.sin(t+k))*5,r,0,7); ctx.fill(); } }
@@ -1605,16 +1618,26 @@ function draw(){
       ctx.restore();
       ctx.fillStyle=sel?'#00e5ff':'#9cff5a'; ctx.font='bold 11px ui-monospace,Menlo,monospace'; ctx.fillText(a.cs,q[0]+12,q[1]-8);
       continue; }
-    // airborne / zoomed out: radar symbol + leader + label
+    // airborne / zoomed out: radar symbol + history dots + leader + label
     const col=sel?'#00e5ff':'#9cff5a'; ctx.strokeStyle=col; ctx.fillStyle=col; ctx.lineWidth=1.5;
+    const th=TRAIL.get(a.id); if(th) for(let i=0;i<th.length;i++){ const p=S(th[i]), r=1.4+1.4*(i+1)/th.length; ctx.globalAlpha=0.25+0.6*(i+1)/th.length; ctx.beginPath(); ctx.arc(p[0],p[1],r,0,7); ctx.fill(); }   // oldest = smallest / faintest
+    ctx.globalAlpha=1;
     ctx.strokeRect(q[0]-4,q[1]-4,8,8);
-    const v=hv(a.hdg), sp=14; ctx.beginPath(); ctx.moveTo(q[0],q[1]); ctx.lineTo(q[0]+v[0]*sp,q[1]-v[1]*sp); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(q[0]+5,q[1]-5); ctx.lineTo(q[0]+16,q[1]-16); ctx.stroke();
-    ctx.font='bold 11px ui-monospace,Menlo,monospace'; ctx.fillText(a.cs,q[0]+18,q[1]-30);
-    ctx.font='11px ui-monospace,Menlo,monospace';
+    const v=hv(a.hdg), sp=24; ctx.beginPath(); ctx.moveTo(q[0],q[1]); ctx.lineTo(q[0]+v[0]*sp,q[1]-v[1]*sp); ctx.stroke();
     const tr=a.vs>200?'↑':a.vs<-200?'↓':' ';
-    ctx.fillText(`A${String(Math.round(a.alt/100)).padStart(3,'0')}${tr} ${Math.round(a.gs||a.ias)}`,q[0]+18,q[1]-18);
-    ctx.fillText(`${a.type} ${a.rules}`,q[0]+18,q[1]-6);
+    const L1=a.cs, L2=`A${String(Math.round(a.alt/100)).padStart(3,'0')}${tr} ${Math.round(a.gs||a.ias)}`, L3=`${a.type} ${a.rules}`;
+    const off=LBLOFF.get(a.id)||[18,-30], ox=q[0]+off[0], oy=q[1]+off[1];
+    ctx.font='bold 11px ui-monospace,Menlo,monospace'; let lw=ctx.measureText(L1).width; ctx.font='11px ui-monospace,Menlo,monospace'; lw=Math.max(lw,ctx.measureText(L2).width,ctx.measureText(L3).width);
+    const bx=ox-3, by=oy-12, bw=lw+6, bh=40;   // label box (hit area for dragging)
+    LBLHIT.push({a,x:bx,y:by,w:bw,h:bh,q});
+    // leader: from the symbol edge to the nearest point of the label box
+    const lx=clamp(q[0],bx,bx+bw), ly=clamp(q[1],by,by+bh), ldx=lx-q[0], ldy=ly-q[1], ld=Math.hypot(ldx,ldy);
+    if(ld>8){ ctx.beginPath(); ctx.moveTo(q[0]+ldx/ld*6,q[1]+ldy/ld*6); ctx.lineTo(lx,ly); ctx.stroke(); }
+    if(LDRAG&&LDRAG.a===a){ ctx.lineWidth=1; ctx.strokeRect(bx,by,bw,bh); ctx.lineWidth=1.5; }
+    ctx.font='bold 11px ui-monospace,Menlo,monospace'; ctx.fillText(L1,ox,oy);
+    ctx.font='11px ui-monospace,Menlo,monospace';
+    ctx.fillText(L2,ox,oy+12);
+    ctx.fillText(L3,ox,oy+24);
   }
   // scale bar text
   const nmPx=NM*s; document.getElementById('scale').textContent=nmPx>40?`1 NM = ${Math.round(nmPx)} px`:`${Math.round(100/nmPx)} NM / 100 px`;
@@ -1622,10 +1645,10 @@ function draw(){
 }
 // pan / zoom / click
 let drag=null;
-canvas.addEventListener('pointerdown',e=>{ if(window.EDH&&EDH.down(e)) return; drag={x:e.clientX,y:e.clientY,cx:view.cx,cy:view.cy,moved:false}; canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener('pointermove',e=>{ if(window.EDH&&EDH.move(e)) return; if(!drag) return; const dx=e.clientX-drag.x,dy=e.clientY-drag.y; if(Math.hypot(dx,dy)>7) drag.moved=true; if(drag.moved){ view.cx=drag.cx-dx/view.s; view.cy=drag.cy+dy/view.s; } });
+canvas.addEventListener('pointerdown',e=>{ if(window.EDH&&EDH.down(e)) return; const lb=lblHit(e); if(lb){ const o=LBLOFF.get(lb.a.id)||[18,-30]; LDRAG={a:lb.a,x:e.clientX,y:e.clientY,o:o.slice(),moved:false}; canvas.setPointerCapture(e.pointerId); return; } drag={x:e.clientX,y:e.clientY,cx:view.cx,cy:view.cy,moved:false}; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove',e=>{ if(window.EDH&&EDH.move(e)) return; if(LDRAG){ const dx=e.clientX-LDRAG.x, dy=e.clientY-LDRAG.y; if(Math.hypot(dx,dy)>3) LDRAG.moved=true; if(LDRAG.moved) LBLOFF.set(LDRAG.a.id,[LDRAG.o[0]+dx,LDRAG.o[1]+dy]); return; } if(!drag) canvas.style.cursor=lblHit(e)?'move':''; if(!drag) return; const dx=e.clientX-drag.x,dy=e.clientY-drag.y; if(Math.hypot(dx,dy)>7) drag.moved=true; if(drag.moved){ view.cx=drag.cx-dx/view.s; view.cy=drag.cy+dy/view.s; } });
 canvas.addEventListener('dblclick',e=>{ if(window.EDH&&EDH.dbl(e)) return; if(!SEL) return; const r=canvas.getBoundingClientRect(), q=S(SEL.pos); if(Math.hypot(q[0]-(e.clientX-r.left),q[1]-(e.clientY-r.top))<20) setMode({k:'tele',a:SEL}); });
-canvas.addEventListener('pointerup',e=>{ if(window.EDH&&EDH.up(e)) return; const d=drag; drag=null; if(d&&!d.moved) click(e); });
+canvas.addEventListener('pointerup',e=>{ if(window.EDH&&EDH.up(e)) return; if(LDRAG){ const m=LDRAG.moved; LDRAG=null; if(!m) click(e); return; } const d=drag; drag=null; if(d&&!d.moved) click(e); });
 canvas.addEventListener('wheel',e=>{ e.preventDefault(); const r=canvas.getBoundingClientRect(), mx=e.clientX-r.left,my=e.clientY-r.top, before=W(mx,my);
   view.s=clamp(view.s*Math.exp(-e.deltaY*0.0015),Math.max(0.00015,CW/2.4e6),3); const after=W(mx,my); view.cx+=before[0]-after[0]; view.cy+=before[1]-after[1]; },{passive:false});
 function click(e){
