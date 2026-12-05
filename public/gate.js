@@ -36,6 +36,12 @@
 #twrperm .empty{padding:14px;color:#9fb3c8}
 #twrwatch{position:fixed;left:12px;bottom:10px;z-index:2147482998;display:grid;gap:6px;font:600 13px Inter,system-ui,sans-serif;pointer-events:none}
 #twrwatch div{background:rgba(122,92,18,.95);color:#fff;border-radius:8px;padding:7px 12px;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+#twrpm{position:fixed;z-index:2147483002;min-width:240px;max-width:min(320px,calc(100vw - 16px));background:#0f1b2b;color:#e8eef5;border:1px solid #3a5578;border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,.55);font:14px Inter,system-ui,sans-serif;padding:6px;display:grid;gap:2px}
+#twrpm .hd{padding:6px 8px 8px;border-bottom:1px solid #213650;margin-bottom:4px}#twrpm .hd b{font-weight:600}#twrpm .hd small{display:block;color:#9fb3c8;font-size:12px;word-break:break-all}
+#twrpm button{all:unset;box-sizing:border-box;width:100%;padding:8px 10px;border-radius:7px;cursor:pointer;font:500 13.5px Inter,system-ui,sans-serif;color:#e8eef5}
+#twrpm button:hover,#twrpm button:focus-visible{background:#1b3150}#twrpm button.g{color:#8ff0b5}#twrpm button.r{color:#ffb4b4}
+#twrpm .note{padding:6px 10px;color:#9fb3c8;font-size:12px}
+#twrperm .nm b.pn,.twr-pn{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
 #twrgate-end{position:fixed;inset:0;z-index:2147483001;background:rgba(8,16,24,.8);display:grid;place-items:center;padding:16px;font:16px Inter,system-ui,sans-serif;color:#fff;text-align:center}`;
   let box=null;
   let styled=false; function style(){ if(styled) return; styled=true; const st=document.createElement('style'); st.textContent=css; document.head.appendChild(st); }
@@ -113,7 +119,7 @@
         <button data-op="talk" data-id="${p.id}" data-v="${p.canTalk?0:1}" class="${p.canTalk?'on':'off'}" title="Konuşma yetkisi">${p.canTalk?'🎙 Konuşabilir':'🔇 Konuşamaz'}</button>
         ${pilot?`<button data-op="control" data-id="${p.id}" data-v="${p.canControl?0:1}" class="${p.canControl?'on':'off'}" title="Trafik ve hava durumunu değiştirme yetkisi">${p.canControl?'✎ Değiştirebilir':'👁 Sadece izler'}</button>`:''}
         <button data-op="kick" data-id="${p.id}" data-v="1" class="kick" title="Oturumdan çıkar${p.owner?'':', girme iznini geri al'}">Çıkar</button>`;
-      return `<div class="row"><div class="nm"><b>${esc(p.name)}</b><span class="tag${p.owner?' own':''}">${p.owner?ownerTag(p.rank)+' · '+(pilot?'PILOT':'ATC'):pilot?'PILOT':'ATC'}</span>${p.talking?' 🔴':''}<small>${esc(p.email||'')}</small></div><div class="ops">${ops}</div></div>`; }).join('');
+      return `<div class="row"><div class="nm"><b class="pn" data-pid="${p.id}" title="Yetki menüsü">${esc(p.name)}</b><span class="tag${p.owner?' own':''}">${p.owner?ownerTag(p.rank)+' · '+(pilot?'PILOT':'ATC'):pilot?'PILOT':'ATC'}</span>${p.talking?' 🔴':''}<small>${esc(p.email||'')}</small></div><div class="ops">${ops}</div></div>`; }).join('');
     const accRows=accounts.map(a=>{ const pending=a.status==='pending';
       const E=esc(a.email), head=myRank===1;
       const ops=a.owner?`<span style="color:#9fb3c8;font-size:12px">${a.rank===1?'Baş sahip':'Sahip'}</span>`
@@ -128,7 +134,39 @@
     panel.querySelectorAll('button[data-acc]').forEach(b=>b.onclick=()=>{
       if(b.dataset.acc==='delete'&&!b.dataset.sure){ b.dataset.sure='1'; b.textContent='Emin misin?'; return; }
       api.send({t:'account',op:b.dataset.acc,email:b.dataset.email,ok:b.dataset.ok==='1'}); });
-    panel.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>api.send({t:'admin',op:b.dataset.op,id:b.dataset.id,v:b.dataset.v==='1'})); }
+    panel.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>api.send({t:'admin',op:b.dataset.op,id:b.dataset.id,v:b.dataset.v==='1'}));
+    panel.querySelectorAll('b.pn').forEach(b=>b.onclick=e=>{ e.stopPropagation(); personMenu(b.dataset.pid,b); }); }
+  // ---------- owners: click a person's name -> permission menu ----------
+  // Yetki ver / al (pilot: may change traffic and weather, or watch only), Konuşma yetkisi ver / al, mute, and Çıkar
+  // (closes their session and takes back their approval: to come back they must ask again). The server checks every one.
+  let pm=null;
+  function closeMenu(){ if(pm){ pm.remove(); pm=null; } }
+  function personMenu(id,anchor){ closeMenu(); id=String(id);
+    const p=list.find(x=>String(x.id)===id); if(!p||!myRank) return;
+    style(); pm=document.createElement('div'); pm.id='twrpm'; pm.setAttribute('role','menu');
+    ['pointerdown','mousedown','click','wheel','keydown','keyup','touchstart'].forEach(ev=>pm.addEventListener(ev,e=>e.stopPropagation()));
+    const pilot=p.role==='pilot', canManage=!p.owner||(p.rank&&myRank<p.rank), self=hi&&p.email===hi.email;
+    let h=`<div class="hd"><b>${esc(p.name)}</b> <span style="color:#9fb3c8;font-size:12px">· ${pilot?'PILOT':'ATC'}${p.owner?' · '+ownerTag(p.rank):''}</span><small>${esc(p.email||'')}</small></div>`;
+    if(self) h+='<div class="note">Bu sensin.</div>';
+    else if(!canManage) h+=`<div class="note">${p.rank===1?'En yüksek yetki: değiştirilemez.':'Bu sahibin yetkilerini değiştiremezsin.'}</div>`;
+    else {
+      if(pilot) h+=p.canControl?'<button class="r" data-op="control" data-v="0">👁 Yetkiyi al <small>(sadece izler)</small></button>'
+                               :'<button class="g" data-op="control" data-v="1">✎ Yetki ver <small>(trafik ve havayı yönetir)</small></button>';
+      h+=p.canTalk?'<button class="r" data-op="talk" data-v="0">🔇 Konuşma yetkisini al</button>':'<button class="g" data-op="talk" data-v="1">🎙 Konuşma yetkisi ver</button>';
+      h+=p.muted?'<button class="g" data-op="mute" data-v="0">🔈 Sesini aç</button>':'<button data-op="mute" data-v="1">🔈 Sesini kes</button>';
+      h+=`<button class="r" data-op="kick" data-v="1">⛔ Çıkar${pilot?' (pilot girişini kapat)':''}</button>`;
+    }
+    pm.innerHTML=h; document.body.appendChild(pm);
+    pm.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>{
+      if(b.dataset.op==='kick'&&!b.dataset.sure){ b.dataset.sure='1'; b.textContent='⛔ Emin misin? Tekrar bas'; return; }
+      api.send({t:'admin',op:b.dataset.op,id,v:b.dataset.v==='1'}); closeMenu(); });
+    const r=anchor.getBoundingClientRect(), W=pm.offsetWidth, H=pm.offsetHeight;
+    pm.style.left=Math.max(8,Math.min(innerWidth-W-8,r.left))+'px';
+    pm.style.top=(r.bottom+6+H>innerHeight?Math.max(8,r.top-H-6):r.bottom+6)+'px'; }
+  addEventListener('pointerdown',e=>{ if(pm&&!pm.contains(e.target)) closeMenu(); },true);
+  addEventListener('keydown',e=>{ if(e.key==='Escape') closeMenu(); });
+  api.personMenu=(id,anchor)=>{ if(!myRank) return false; personMenu(id,anchor); return true; };
+  Object.defineProperty(api,'isOwner',{get:()=>!!myRank});
   // ---------- guests: what they may do ----------
   let watching=false;
   function applyPerm(p){
@@ -151,7 +189,7 @@
     ws.onopen=()=>{ retry=1000; };
     ws.onmessage=e=>{ let m; try{ m=JSON.parse(e.data); }catch(x){ return; }
       if(m.t==='hi'){ hi=m; cards.forEach(el=>el.remove()); cards.clear(); if(m.owner){ myRank=m.rank||0; ownerUI(); } }
-      if(m.t==='people'){ list=m.list||[]; render(); }
+      if(m.t==='people'){ list=m.list||[]; render(); if(pm) closeMenu(); }
       if(m.t==='accounts'){ accounts=m.list||[]; render(); }
       if(m.t==='reg') reg(m.user);
       if(m.t==='acctreq') acctreq(m.user);

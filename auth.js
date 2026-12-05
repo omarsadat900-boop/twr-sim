@@ -23,6 +23,11 @@ const isOwner=email=>!!email&&OWNERS.has(String(email).toLowerCase());
 // needs the head owner (a second owner's delete becomes a request on the head owner's screen).
 const OWNER_LIST=[...OWNERS];
 const ownerRank=email=>OWNER_LIST.indexOf(String(email||'').toLowerCase())+1;
+// Who goes in without asking: the head owner everywhere; a second owner only as ATC.
+// The pilot (instructor) position always needs the head owner's live approval, for everyone else.
+const freeEntry=(s,role)=>!!s&&!!s.owner&&(role!=='pilot'||s.rank===1);
+// Who may answer a join request: pilot requests only the head owner, ATC requests any owner.
+const canAnswer=(s,role)=>!!s&&!!s.owner&&(role!=='pilot'||s.rank===1);
 const b64u=b=>Buffer.from(b).toString('base64url');
 const fullName=u=>(u.first+' '+u.last).trim();
 
@@ -89,7 +94,7 @@ async function login(b,ip){
   const u=ACC.get(email);
   if(!u||!(await ACC.checkPassword(u,String(b.password||'')))) return {error:'wrong'};
   if(u.status!=='active') return {error:'pending'};
-  return {ok:true,user:{email:u.email,name:fullName(u),owner:isOwner(u.email)}};
+  return {ok:true,user:{email:u.email,name:fullName(u),owner:isOwner(u.email),rank:ownerRank(u.email)}};
 }
 const pub=u=>({email:u.email,name:fullName(u),status:u.status,owner:isOwner(u.email),rank:ownerRank(u.email),created:u.created,req:u.req?{op:u.req.op,by:u.req.by}:null});
 const accountList=()=>ACC.all().map(pub).sort((a,b)=>(a.status===b.status?0:a.status==='pending'?-1:1)||b.created-a.created);
@@ -151,36 +156,40 @@ function grantDrop(email){ const g=grants.get(email); if(!g) return; g.conns=Mat
 const gates=new Set(), requests=new Map(); let nextReq=1, ownerInGame=()=>false, onOwnerMsg=()=>{}, people=()=>[];
 const gsend=(g,m)=>{ try{ g.ws.readyState===1&&g.ws.send(JSON.stringify(m)); }catch(e){} };
 const ownerGates=()=>[...gates].filter(g=>g.s.owner);
-const ownerOnline=()=>ownerGates().length>0||ownerInGame();
+// someone who can answer a request for this role is online (on any page, or in the game)
+const approverOnline=role=>role==='pilot'?[...gates].some(g=>g.s.owner&&g.s.rank===1)||ownerInGame(1):ownerGates().length>0||ownerInGame();
 const toOwners=m=>ownerGates().forEach(g=>gsend(g,m));
+const toApprovers=(role,m)=>gates.forEach(g=>{ if(canAnswer(g.s,role)) gsend(g,m); });
+const headName=()=>{ const u=ACC.get(OWNER_LIST[0]); return u?fullName(u):''; };
 function closeRequest(r,guestMsg,ownerMsg){
   if(!requests.has(r.id)) return;
   requests.delete(r.id); clearTimeout(r.timer);
   if(guestMsg) gsend(r.gate,guestMsg);
-  toOwners({t:'askdone',rid:r.id,...ownerMsg});
+  toApprovers(r.role,{t:'askdone',rid:r.id,...ownerMsg});
 }
 function gateConnection(ws,s){
   const g={ws,s}; gates.add(g);
   gsend(g,{t:'hi',owner:s.owner,rank:s.rank||0,name:s.name});
-  if(s.owner){ requests.forEach(r=>gsend(g,{t:'ask',rid:r.id,name:r.name,email:r.email,role:r.role,perm:lastPerm(r.email)})); gsend(g,{t:'people',list:people()});
+  if(s.owner){ requests.forEach(r=>{ if(canAnswer(s,r.role)) gsend(g,{t:'ask',rid:r.id,name:r.name,email:r.email,role:r.role,perm:lastPerm(r.email)}); }); gsend(g,{t:'people',list:people()});
     gsend(g,{t:'accounts',list:accountList()}); ACC.all().filter(u=>u.status==='pending').forEach(u=>gsend(g,{t:'reg',user:pub(u)}));
     if(s.rank===1) ACC.all().filter(u=>u.req).forEach(u=>gsend(g,{t:'acctreq',user:pub(u)})); }
-  else if(grants.has(s.email)) gsend(g,{t:'perm',perm:grants.get(s.email).perm});
+  if(!s.owner&&grants.has(s.email)) gsend(g,{t:'perm',perm:grants.get(s.email).perm});
   ws.on('message',raw=>{
     let m; try{ m=JSON.parse(raw); }catch(e){ return; }
-    if(m.t==='request'&&!s.owner){
+    if(m.t==='request'){
       const role=m.role==='pilot'?'pilot':'atc';
+      if(freeEntry(s,role)){ gsend(g,{t:'granted',role,by:s.name}); return; }
       requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
-      if(!ownerOnline()){ gsend(g,{t:'noowner'}); return; }
+      if(!approverOnline(role)){ gsend(g,{t:'noowner',role,head:role==='pilot'?headName():''}); return; }
       const r={id:String(nextReq++),gate:g,email:s.email,name:s.name,role};
       r.timer=setTimeout(()=>closeRequest(r,{t:'timeout'},{why:'timeout'}),REQUEST_MS);
       requests.set(r.id,r);
-      toOwners({t:'ask',rid:r.id,name:r.name,email:r.email,role,perm:lastPerm(r.email)});
-      gsend(g,{t:'waiting'});
+      toApprovers(role,{t:'ask',rid:r.id,name:r.name,email:r.email,role,perm:lastPerm(r.email)});
+      gsend(g,{t:'waiting',role,head:role==='pilot'?headName():''});
     }
     if(m.t==='cancel') requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
     if(m.t==='answer'&&s.owner){
-      const r=requests.get(String(m.rid)); if(!r) return;
+      const r=requests.get(String(m.rid)); if(!r||!canAnswer(s,r.role)) return;
       if(m.ok){ const perm=normPerm(m.perm); remembered.set(r.email,perm);
         grants.set(r.email,{role:r.role,conns:0,exp:Date.now()+GRANT_LOAD_MS,perm}); closeRequest(r,{t:'granted',role:r.role,by:s.name},{ok:true,by:s.name}); }
       else closeRequest(r,{t:'denied',by:s.name},{ok:false,by:s.name});
@@ -190,12 +199,12 @@ function gateConnection(ws,s){
   });
   ws.on('close',()=>{ gates.delete(g);
     requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
-    setTimeout(()=>{ if(!ownerOnline()) requests.forEach(r=>closeRequest(r,{t:'noowner'},{why:'noowner'})); },500); });
+    setTimeout(()=>requests.forEach(r=>{ if(!approverOnline(r.role)) closeRequest(r,{t:'noowner',role:r.role,head:r.role==='pilot'?headName():''},{why:'noowner'}); }),500); });
 }
 // End a guest's access (owner kicked them): drop the grant and send their pages back to the start page.
 function revoke(email){ grants.delete(email); gates.forEach(g=>{ if(g.s.email===email&&!g.s.owner) gsend(g,{t:'ended'}); }); }
 
-module.exports={ENABLED,ownerRank,ownerPerm,OWNERS,REG_OPEN,CAPTCHA_SITE,isOwner,session,makeCookie,clearCookie,isSecure,clientIp,register,login,load:ACC.load,
+module.exports={ENABLED,freeEntry,ownerRank,ownerPerm,OWNERS,REG_OPEN,CAPTCHA_SITE,isOwner,session,makeCookie,clearCookie,isSecure,clientIp,register,login,load:ACC.load,
   setKickAccount:f=>kickAccount=f,
   grantOk,grantUse,grantDrop,gateConnection,revoke,permOf,setPerm,toOwners,
   setOwnerInGame:f=>ownerInGame=f, setOwnerHandler:f=>onOwnerMsg=f, setPeople:f=>people=f};
