@@ -178,8 +178,10 @@ const T={
      eCaptcha:'"Ben robot değilim" kutusunu işaretle.',eExists:'Bu e-postayla bir hesap zaten var. Giriş yap.',ePending:'Kaydın henüz onaylanmadı. Ömer veya Zeynep onaylayınca giriş yapabilirsin.',
      eWrong:'E-posta ya da şifre yanlış.',eSlow:'Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar dene.',eClosed:'Kayıt şu an kapalı (sunucu kurulumu eksik).',
      eOwnerCode:'Sahip kurulum kodu yanlış.',eNeedOwner:'Bu e-posta bir sahibe ait. Sahip kurulum kodunu yaz.',eServer:'Sunucu hatası. Tekrar dene.',
-     regSent:'Kaydın alındı. Ömer veya Zeynep onaylayınca bu e-posta ve şifreyle giriş yapabileceksin.',approval:'Sahip onayıyla',owner:'sahip',
-     wTitle:'Onay bekleniyor',wWait:'İsteğin sahiplere gönderildi. Bir sahip onaylayınca otomatik olarak gireceksin.',wConn:'Sunucuya bağlanılıyor…',
+     regSent:'Kaydın alındı. Ömer veya Zeynep onaylayınca bu e-posta ve şifreyle giriş yapabileceksin.',approval:'Sahip onayıyla',approvalP:'Baş sahibin onayıyla',
+     wWaitP:'İzin bekleyin… Pilot girişi isteğin {h} adlı baş sahibe gönderildi. Onaylayınca otomatik olarak gireceksin.',
+     wNoHead:'Pilot girişini yalnızca baş sahip ({h}) onaylayabilir ve şu anda çevrimiçi değil. O oyundayken tekrar dene.',owner:'sahip',
+     wTitle:'Onay bekleniyor',wTitleP:'İzin bekleyin',wWait:'İsteğin sahiplere gönderildi. Bir sahip onaylayınca otomatik olarak gireceksin.',wConn:'Sunucuya bağlanılıyor…',
      wNoOwner:'Şu anda çevrimiçi bir sahip yok. Bir sahip oyundayken tekrar dene.',wDenied:'İsteğin reddedildi.',wTimeout:'İsteğe zamanında cevap gelmedi.',
      wGranted:'Onaylandı, giriliyor…',retry:'Tekrar dene',wTitleNo:'Giriş yapılamıyor'},
  en:{settings:'Settings',account:'Account',signup:'Sign up',signin:'Sign in',signout:'Sign out',joinas:'Join as',nolimit:'No participant limit',
@@ -195,8 +197,10 @@ const T={
      eCaptcha:'Tick "I\'m not a robot".',eExists:'An account with this e-mail already exists. Sign in.',ePending:'Your registration is not approved yet. You can sign in once Ömer or Zeynep approves it.',
      eWrong:'Wrong e-mail or password.',eSlow:'Too many tries. Try again in a few minutes.',eClosed:'Registration is closed right now (server setup incomplete).',
      eOwnerCode:'Wrong owner setup code.',eNeedOwner:'This e-mail belongs to an owner. Enter the owner setup code.',eServer:'Server error. Try again.',
-     regSent:'Registration received. You can sign in with this e-mail and password once Ömer or Zeynep approves it.',approval:'Needs owner approval',owner:'owner',
-     wTitle:'Waiting for approval',wWait:'Your request was sent to the owners. You join automatically once one of them approves.',wConn:'Connecting to the server…',
+     regSent:'Registration received. You can sign in with this e-mail and password once Ömer or Zeynep approves it.',approval:'Needs owner approval',approvalP:'Needs head owner approval',
+     wWaitP:'Please wait for permission… Your pilot request was sent to the head owner, {h}. You join automatically once approved.',
+     wNoHead:'Only the head owner ({h}) can approve pilot access, and they are not online right now. Try again while they are in the game.',owner:'owner',
+     wTitle:'Waiting for approval',wTitleP:'Please wait for permission',wWait:'Your request was sent to the owners. You join automatically once one of them approves.',wConn:'Connecting to the server…',
      wNoOwner:'No owner is online right now. Try again while an owner is in the game.',wDenied:'Your request was declined.',wTimeout:'Nobody answered your request in time.',
      wGranted:'Approved, joining…',retry:'Try again',wTitleNo:'Can\'t join'}
 };
@@ -213,7 +217,9 @@ function refreshAcct(){ const s=AUTH.on?!!AUTH.me:!!user;
   document.getElementById('whoName').textContent=AUTH.on?(AUTH.me?AUTH.me.name+(AUTH.me.owner?' ★':''):tr('account')):(s?user.name:tr('account'));
   document.getElementById('acctBtns').hidden=s; document.getElementById('acctOut').hidden=!s;
   if(AUTH.on){
-    document.querySelectorAll('.join .lim').forEach(el=>el.textContent=AUTH.me&&AUTH.me.owner?tr('nolimit'):tr('approval')); } }
+    document.querySelectorAll('.join .lim').forEach(el=>el.textContent=freeJoin(el.closest('.join').id==='joinPilot'?'pilot':'atc')?tr('nolimit'):tr(el.closest('.join').id==='joinPilot'?'approvalP':'approval')); } }
+// the head owner goes straight in everywhere; a second owner only as ATC (the pilot seat needs the head owner's approval)
+function freeJoin(role){ return !!(AUTH.me&&AUTH.me.owner&&(role!=='pilot'||AUTH.me.rank===1)); }
 let authMode='up';
 function openAuth(mode){ authMode=mode; const up=mode==='up';
   document.getElementById('authTitle').textContent=up?tr('signup'):tr('signin');
@@ -255,7 +261,7 @@ let pendingJoin=null;
 function join(role){
   if(!AUTH.on){ location.href=PAGE[role]; return; }
   if(!AUTH.me){ pendingJoin=role; openAcc('login',true); return; }
-  if(AUTH.me.owner){ location.href=PAGE[role]; return; }
+  if(freeJoin(role)){ location.href=PAGE[role]; return; }
   askOwners(role);
 }
 document.getElementById('joinAtc').onclick=()=>join('atc');
@@ -304,19 +310,19 @@ function signedIn(me){ AUTH.me=me; store.set('user',{name:me.name,email:me.email
   if(!window.TWRGATE){ const sc=document.createElement('script'); sc.src='/gate.js'; document.body.appendChild(sc); } }
 // ---------- guests: ask an online owner, then go in ----------
 let waitRole=null, unsub=null, sent=false;
-function waitMsg(key,title){ document.getElementById('wBody').textContent=tr(key); document.getElementById('wTitle').textContent=tr(title||'wTitle'); }
+function waitMsg(key,title,h){ document.getElementById('wBody').textContent=tr(key).replace('{h}',h||''); document.getElementById('wTitle').textContent=tr(title||'wTitle'); }
 function endWait(){ if(unsub) unsub(); unsub=null; sent=false; }
 function askOwners(role){
   waitRole=role; sent=false; document.getElementById('wRetry').hidden=true; waitMsg('wConn'); show('dlgWait');
   const go=()=>{ if(window.TWRGATE){ if(unsub) unsub(); unsub=TWRGATE.on(onGate); if(TWRGATE.ready) send(); } else setTimeout(go,100); };
   go(); }
 function send(){ if(!sent&&waitRole&&TWRGATE.send({t:'request',role:waitRole})) sent=true; }
-function fail(key){ endWait(); waitMsg(key,'wTitleNo'); document.getElementById('wRetry').hidden=false; }
+function fail(key,h){ endWait(); waitMsg(key,'wTitleNo',h); document.getElementById('wRetry').hidden=false; }
 function onGate(m){
   if(!waitRole) return;
   if(m.t==='hi') send();
-  if(m.t==='waiting') waitMsg('wWait');
-  if(m.t==='noowner') fail('wNoOwner');
+  if(m.t==='waiting') m.role==='pilot'?waitMsg('wWaitP','wTitleP',m.head||'Ömer'):waitMsg('wWait');
+  if(m.t==='noowner') m.role==='pilot'?fail('wNoHead',m.head||'Ömer'):fail('wNoOwner');
   if(m.t==='denied') fail('wDenied');
   if(m.t==='timeout') fail('wTimeout');
   if(m.t==='offline'&&sent){ sent=false; waitMsg('wConn'); }

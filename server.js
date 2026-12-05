@@ -8,7 +8,7 @@ const PUB=path.join(__dirname,'public');
 const TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript','.json':'application/json','.png':'image/png','.glb':'model/gltf-binary','.txt':'text/plain; charset=utf-8','.css':'text/css'};
 
 const json=(res,code,o,h)=>{ res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store',...h}); res.end(JSON.stringify(o)); };
-const me=s=>s?{email:s.email,name:s.name,owner:s.owner}:null;
+const me=s=>s?{email:s.email,name:s.name,owner:s.owner,rank:s.rank||0}:null;
 const pageRole=u=>/pilot/i.test(u)?'pilot':'atc';
 function readBody(req,cb){ let b=''; req.on('data',d=>{ b+=d; if(b.length>1e5) req.destroy(); }); req.on('end',()=>{ try{ cb(JSON.parse(b||'{}')); }catch(e){ cb({}); } }); }
 
@@ -35,7 +35,7 @@ const server=http.createServer((req,res)=>{
   const game=path.extname(f)==='.html'&&path.basename(f)!=='index.html';
   const gated=game&&AUTH.ENABLED;
   if(gated){ const role=pageRole(path.basename(f));
-    if(!s||!(s.owner||AUTH.grantOk(s.email,role))){ res.writeHead(302,{Location:'/?need='+role,'Cache-Control':'no-store'}); return res.end(); } }
+    if(!s||!(AUTH.freeEntry(s,role)||AUTH.grantOk(s.email,role))){ res.writeHead(302,{Location:'/?need='+role,'Cache-Control':'no-store'}); return res.end(); } }
   fs.stat(f,(e,st)=>{ if(e||!st.isFile()){ res.writeHead(404); return res.end('not found'); }
     const ext=path.extname(f), type=TYPES[ext]||'application/octet-stream', tag='"'+st.size.toString(36)+'-'+st.mtimeMs.toString(36)+(gated?'-g':'')+'"';
     if(req.headers['if-none-match']===tag){ res.writeHead(304,{ETag:tag}); return res.end(); }
@@ -79,7 +79,7 @@ function adminOp(m,actor){
   if(m.op==='control'&&!ownerTarget){ same.forEach(x=>{ x.canControl=v; if(!v){ delete lastState.traffic[x.id]; all({t:'state',from:x.id,state:{traffic:[]}}); } }); if(AUTH.ENABLED&&tg.sess) AUTH.setPerm(tg.sess.email,{control:v}); }
   if(m.op==='mute'&&!ownerTarget){ tg.muted=v; if(v) release(tg); }
   if(m.op==='admin'&&!AUTH.ENABLED){ tg.admin=v; }
-  if(m.op==='kick'&&!ownerTarget){ send(tg,{t:'kicked'}); setTimeout(()=>tg.ws.close(),100); if(AUTH.ENABLED&&tg.sess&&!tg.sess.owner) AUTH.revoke(tg.sess.email); }
+  if(m.op==='kick'&&!ownerTarget){ send(tg,{t:'kicked'}); setTimeout(()=>tg.ws.close(),100); if(AUTH.ENABLED&&tg.sess&&(!tg.sess.owner||tg.grant)) AUTH.revoke(tg.sess.email); }
   pushPeers();
 }
 AUTH.setOwnerHandler((m,s)=>adminOp(m,s));
@@ -98,10 +98,10 @@ wss.on('connection',(ws,req,sess)=>{
         if(AUTH.ENABLED){
           // signed in: the name comes from the account; owners are admins, guests need a live approval for this role
           c.name=String(sess.name).slice(0,24);
-          if(!sess.owner){ if(c.grant||!AUTH.grantOk(sess.email,c.role)){ send(c,{t:'kicked'}); setTimeout(()=>ws.close(),100); break; }
+          if(!AUTH.freeEntry(sess,c.role)){ if(c.grant||!AUTH.grantOk(sess.email,c.role)){ send(c,{t:'kicked'}); setTimeout(()=>ws.close(),100); break; }
             c.grant=AUTH.grantUse(sess.email); c.canTalk=c.grant.perm.talk; c.canControl=c.grant.perm.control; }
           c.admin=sess.owner;
-          if(sess.owner&&sess.rank>1){ const p=AUTH.ownerPerm(sess.email); c.canTalk=p.talk; c.canControl=p.control; }   // what the head owner set for a second owner sticks
+          if(sess.owner&&sess.rank>1&&!c.grant){ const p=AUTH.ownerPerm(sess.email); c.canTalk=p.talk; c.canControl=p.control; }   // what the head owner set for a second owner sticks
         } else {
           const firstAdmin=![...clients.values()].some(x=>x.admin);
           c.admin=(ADMIN_KEY&&m.key===ADMIN_KEY)||(!ADMIN_KEY&&firstAdmin);
@@ -125,7 +125,7 @@ wss.on('connection',(ws,req,sess)=>{
   ws.on('close',()=>{ if(c.grant) AUTH.grantDrop(c.sess.email); if(!clients.has(c.id)) return; release(c); delete lastState.traffic[c.id]; clients.delete(c.id); all({t:'leave',id:c.id}); pushPeers(); });
 });
 setInterval(()=>clients.forEach(c=>{ if(!c.alive){ c.ws.terminate(); return; } c.alive=false; try{ c.ws.ping(); }catch(e){} }),20000);
-AUTH.setOwnerInGame(()=>[...clients.values()].some(c=>c.sess&&c.sess.owner));
+AUTH.setOwnerInGame(rank=>[...clients.values()].some(c=>c.sess&&c.sess.owner&&(!rank||c.sess.rank===rank)));
 // a deleted account is dropped from the game at once
 AUTH.setKickAccount(email=>clients.forEach(c=>{ if(c.sess&&c.sess.email===email){ send(c,{t:'kicked'}); setTimeout(()=>c.ws.close(),100); } }));
 AUTH.load().then(()=>server.listen(PORT,()=>console.log('TWR SİM server on :'+PORT+(AUTH.ENABLED?' (sign-in on, '+AUTH.OWNERS.size+' owner(s)'+(AUTH.REG_OPEN?'':', registration CLOSED: set RECAPTCHA_SITE_KEY/RECAPTCHA_SECRET')+')':' (sign-in off: NO_SIGNIN=1, local only)'))))

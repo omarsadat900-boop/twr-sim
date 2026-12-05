@@ -4539,14 +4539,20 @@ const NET = (()=>{
     if(U.tel){ const p=api.floor.phone; U.tel.classList.toggle('on',p===me); U.tel.classList.toggle('busy',!!p&&p!==me); }
     if(U.who) renderPeers(); }
   function peersChanged(){ ui(); opts.onPeers&&opts.onPeers(api.peers); }
+  const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let gateHooked=false;
   function renderPeers(){ const U=opts.ui; if(!U.who) return;
+    if(!gateHooked&&window.TWRGATE){ gateHooked=true; TWRGATE.on(m=>{ if(m.t==='hi') renderPeers(); }); }
+    // with sign-in on, an owner clicks a name to get the permission menu (gate.js); otherwise the admin buttons stay inline
+    const G=window.TWRGATE&&TWRGATE.isOwner;
     U.who.innerHTML=api.peers.map(p=>{ const me=p.id===api.id, talk=api.floor.radio===p.id||api.floor.phone===p.id;
-      const ctl=api.admin&&!me?`<span class="adm">
+      const ctl=api.admin&&!me&&!G?`<span class="adm">
         <button data-op="talk" data-id="${p.id}" data-v="${p.canTalk?0:1}" title="Konuşma izni">${p.canTalk?'🎙 açık':'🎙 kapalı'}</button>
         <button data-op="mute" data-id="${p.id}" data-v="${p.muted?0:1}" title="Sesini kes">${p.muted?'Sesi aç':'Sesi kes'}</button>
         <button data-op="kick" data-id="${p.id}" data-v="1" title="Oturumdan çıkar">Çıkar</button></span>`:'';
-      return `<div class="who"><span><span class="dot" style="background:${talk?'#ff3b3b':p.muted||!p.canTalk?'#888':'#2ecc71'}"></span>${p.name}${me?' (sen)':''}${p.admin?' ★':''}</span><span class="tag">${p.role==='pilot'?'PILOT':'ATC'}</span>${ctl}</div>`; }).join('');
+      return `<div class="who"><span><span class="dot" style="background:${talk?'#ff3b3b':p.muted||!p.canTalk?'#888':'#2ecc71'}"></span>${G&&!me?`<span class="twr-pn" data-pid="${p.id}" title="Yetki menüsü">${esc(p.name)}</span>`:esc(p.name)}${me?' (sen)':''}${p.admin?' ★':''}</span><span class="tag">${p.role==='pilot'?'PILOT':'ATC'}</span>${ctl}</div>`; }).join('');
     U.who.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>api.send({t:'admin',op:b.dataset.op,id:b.dataset.id,v:b.dataset.v==='1'}));
+    U.who.querySelectorAll('.twr-pn').forEach(el=>el.onclick=e=>{ e.stopPropagation(); TWRGATE.personMenu(el.dataset.pid,el); });
     if(U.count) U.count.textContent=api.peers.length; }
   function flashMsg(t){ if(opts.toast) opts.toast(t); }
   api.start=o=>{ opts=o;
