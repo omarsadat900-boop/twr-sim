@@ -387,7 +387,7 @@ const MODELS = (()=>{
   // Every vertex gets its position in aircraft space (x right, y up from the belly/wheels, z from the nose tip back to L).
   // A side-view livery canvas is projected on the fuselage and the fin in the shader: paint covers the model's light paint
   // (white / house colours) but not its dark details (windows, doors, cockpit), so the model keeps its detail.
-  function livBake(t,L){ const v=new THREE.Vector3(), X=[], Y=[], FV=[], X2=[], Y2=[]; let fin=-1e9, semi=0, crown2=-1e9;
+  function livBake(t,L){ const v=new THREE.Vector3(), X=[], Y=[], FV=[], X2=[], Y2=[]; let fin=-1e9, semi=0, crown2=-1e9; const CR=[[],[]];   // CR: crown samples at 0.5-0.6 L and 0.7-0.78 L
     t.traverse(o=>{ if(!o.isMesh) return; let g=o.geometry; if(g.attributes.lvp){ g=o.geometry=g.clone(); }
       const P=g.attributes.position, a=new Float32Array(P.count*3);
       for(let i=0;i<P.count;i++){ v.fromBufferAttribute(P,i).applyMatrix4(o.matrixWorld); a[i*3]=v.x; a[i*3+1]=v.y; a[i*3+2]=v.z; if(Math.abs(v.x)>semi) semi=Math.abs(v.x);
@@ -400,8 +400,8 @@ const MODELS = (()=>{
         // area-weighted points on the forward fuselage faces (a long straight fuselage has vertices only at its ends)
         const zs=[a[ia*3+2],a[ib*3+2],a[ic*3+2]];
         // crown height behind the wing (a B747 has its upper deck hump ahead of it; the fin starts on this lower crown)
-        if(!(Math.max(...zs)<L*0.5||Math.min(...zs)>L*0.6)) for(let i=0;i<=8;i++) for(let j=0;j<=8-i;j++){ const p=i/8, r=j/8, k=1-p-r, z=zs[0]*k+zs[1]*p+zs[2]*r, x=a[ia*3]*k+a[ib*3]*p+a[ic*3]*r;
-          if(z>=L*0.5&&z<=L*0.6&&Math.abs(x)<0.4){ const y=a[ia*3+1]*k+a[ib*3+1]*p+a[ic*3+1]*r; if(y>crown2) crown2=y; } }
+        if(!(Math.max(...zs)<L*0.5||Math.min(...zs)>L*0.78)) for(let i=0;i<=8;i++) for(let j=0;j<=8-i;j++){ const p=i/8, r=j/8, k=1-p-r, z=zs[0]*k+zs[1]*p+zs[2]*r, x=a[ia*3]*k+a[ib*3]*p+a[ic*3]*r;
+          if(Math.abs(x)<0.4){ const y=a[ia*3+1]*k+a[ib*3+1]*p+a[ic*3+1]*r; if(z>=L*0.5&&z<=L*0.6){ if(y>crown2) crown2=y; CR[0].push(y); } else if(z>=L*0.7&&z<=L*0.78) CR[1].push(y); } }
         if(Math.max(...zs)<L*0.17||Math.min(...zs)>L*0.27) continue;
         const e1=[a[ib*3]-a[ia*3],a[ib*3+1]-a[ia*3+1],a[ib*3+2]-a[ia*3+2]], e2=[a[ic*3]-a[ia*3],a[ic*3+1]-a[ia*3+1],a[ic*3+2]-a[ia*3+2]];
         const ar=0.5*Math.hypot(e1[1]*e2[2]-e1[2]*e2[1],e1[2]*e2[0]-e1[0]*e2[2],e1[0]*e2[1]-e1[1]*e2[0]), n=Math.max(1,Math.min(24,Math.round(Math.sqrt(ar)/0.25)));
@@ -417,7 +417,12 @@ const MODELS = (()=>{
       const t0=top, b0=bel, w0=hw; if(cr.length>5) top=q(cr,0.5); if(kl.length>5) bel=q(kl,0.5); if(sw.length>5) hw=q(sw,0.6);
       if(top-bel<(t0-b0)*0.7||hw<w0*0.6){ top=t0; bel=b0; hw=w0; } }   // inner parts (cabin floor, B767) fooled it: keep the plain percentiles
     if(!(top>bel)){ bel=0; top=L*0.1; } if(!(fin>top)) fin=top+(top-bel)*1.5;
-    const top2=(crown2>bel+(top-bel)*0.5&&crown2<top-(top-bel)*0.1)?crown2:top;   // hump: lower crown behind the wing
+    let top2=(crown2>bel+(top-bel)*0.5&&crown2<top-(top-bel)*0.1)?crown2:top;   // hump: lower crown behind the wing
+    // rear crown line (Omar 2026-12-08: the A320 fin colour ran along the rear fuselage): many models sit a little nose-down, so the crown
+    // rises towards the tail; measured at 0.55 and 0.74 L (median of the upper centreline points) and used behind the wing
+    const up=A=>{ const m=A.filter(y=>y>(bel+top)/2); return m.length>20?q(m,0.5):null; }, c1=up(CR[0]), c2=up(CR[1]);
+    let crn=null; if(c1!=null&&c2!=null&&Math.abs(c1-top2)<(top-bel)*0.35&&Math.abs(c2-c1)<(top-bel)*0.35){ const b=(c2-c1)/0.19; crn=[c1-b*0.55,b];   // crown(u) = crn[0] + crn[1]*u (m)
+      top2=crn[0]+crn[1]*0.8; }
     // fin outline (side view): leading and trailing edge (u = z/L) at 12 heights between the crown and the fin tip,
     // so the tail logos sit in the middle of the real fin and lettering can follow its leading edge
     // fin outline: its faces (near the centre plane) are sampled in the side view; per height band the front-most and rear-most point
@@ -425,11 +430,11 @@ const MODELS = (()=>{
     for(const T of FV){ for(let i=0;i<=12;i++) for(let j=0;j<=12-i;j++){ const p=i/12, q=j/12, r=1-p-q, z=T[0]*p+T[2]*q+T[4]*r, y=T[1]*p+T[3]*q+T[5]*r;
         const f=(y-top2)/(fin-top2); if(f<0.06||f>1) continue; const b=Math.min(NB-1,Math.floor(f*NB)); if(le[b]==null||z<le[b]) le[b]=z; if(te[b]==null||z>te[b]) te[b]=z; } }
     for(const A of [le,te]){ let last=null; for(let b=0;b<NB;b++){ if(A[b]!=null) last=A[b]; else if(last!=null) A[b]=last; } last=null; for(let b=NB-1;b>=0;b--){ if(A[b]!=null) last=A[b]; else A[b]=last!=null?last:L*(A===le?0.8:0.98); } }
-    return {L,bel,top,top2,fin,hw,semi,fle:le.map(z=>z/L),fte:te.map(z=>z/L)}; }
+    return {L,bel,top,top2,fin,hw,semi,crn,fle:le.map(z=>z/L),fte:te.map(z=>z/L)}; }
   // Real airline artwork (logos and titles) for the liveries: public/liv/ (see public/models3d/CREDITS.md).
   // Loaded once; a livery painted before its images arrive is painted again when they do.
   const LOGO={}, LOGO_WAIT=new Set(), clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-  const LOGO_FILES=['thy_icon.svg','thy_title.svg','pgt_title.svg','tkj_a.png','tkj_title.png','sxs_title.png','cai_c.png','cai_title.png','kkk_logo.png','kkk_title.png'];
+  const LOGO_FILES=['fg/art_THY.png','fg/art_PGT.png','fg/art_SXS.png','fg/art_CAI.png','fg/art_AJT.png','kkk_logo.png','kkk_title.png'];
   function logoImg(n){ if(typeof Image==='undefined') return null; let im=LOGO[n];
     if(!im){ im=LOGO[n]=new Image(); im.onload=()=>{ im.ok=true; for(const f of [...LOGO_WAIT]) f(); }; im.onerror=()=>console.warn('logo yüklenemedi',n); im.src='liv/'+n; }
     return im.ok?im:null; }
@@ -441,32 +446,33 @@ const MODELS = (()=>{
   function finGrad(c,G,top,root){ const g=c.createLinearGradient(0,G.Y(1),0,G.Y(G.cf)); g.addColorStop(0,top); g.addColorStop(1,root); finBox(c,G,g); }
   // fuselage titles: image `n` with its left edge at u0, centred on height v, h = letter height in metres
   const title=(G,n,u0,v,hM)=>G.img(n,null,v,hM,{left:u0});
-  // Turkish Airlines: white, navy TURKISH AIRLINES titles ahead of the wing, red fin with the logo (white bird in a white-ringed red disc)
-  LIVERY.THY=G=>{ G.wing='#c90019'; G.body('#ffffff'); finBox(G.c,G,'#c90019');
-    const v=G.finV(0.5), ch=G.chordM(v); G.img('thy_icon.svg',G.finMid(v),v,Math.min(ch*0.62,G.finHM()*0.5));
-    title(G,'thy_title.svg',0.11,G.tv,G.hM*0.135); };
-  // AJet (TKJ; AJA = old code): white, AJet titles, navy fin with the big light-blue "A"
-  LIVERY.TKJ=LIVERY.AJA=G=>{ G.wing='#0b1b3f'; G.body('#ffffff'); finBox(G.c,G,'#0b1b3f');
-    const v=G.finV(0.46), ch=G.chordM(v); G.img('tkj_a.png',G.finMid(v)+0.01,v,Math.min(ch*0.75,G.finHM()*0.62));
-    title(G,'tkj_title.png',0.135,G.tv+0.01,G.hM*0.24); };
-  // Pegasus: white, red PEGASUS titles, yellow-orange fin with PEGASUS in red along the leading edge
-  LIVERY.PGT=G=>{ G.wing='#ffa600'; G.body('#ffffff'); finGrad(G.c,G,'#ffb000','#ff9a00');
-    const v=G.finV(0.5), ang=G.leAng(); G.img('pgt_title.svg',G.finMid(v),v,G.chordM(v)*0.2,{rot:G.side?ang:-ang,len:G.finHM()*0.78});
-    title(G,'pgt_title.svg',0.1,G.tv,G.hM*0.2); };
-  // SunExpress: white, navy SunExpress titles; the fin carries the sun: navy rays over white, an orange wave and a navy sea at the root
-  LIVERY.SXS=G=>{ const c=G.c; G.wing='#004590'; G.body('#ffffff'); finBox(c,G,'#ffffff');
-    const vr=G.finV(0.12), cx=G.X(G.finMid(G.finV(0.2))), cy=G.Y(vr), Hf=G.finHM()/G.mpv, sx=G.mpv/G.mpu;   // Hf: fin height in canvas rows
-    c.save(); c.translate(cx,cy); c.scale(sx,1); c.strokeStyle='#004590'; c.lineCap='butt';
-    for(let i=0;i<9;i++){ const a=(-160+i*17.5)*Math.PI/180, r0=Hf*0.32, r1=Hf*(i%2?0.6:0.68); c.lineWidth=Hf*0.055; c.beginPath(); c.moveTo(Math.cos(a)*r0,Math.sin(a)*r0); c.lineTo(Math.cos(a)*r1,Math.sin(a)*r1); c.stroke(); }
-    c.restore();
-    const xa=G.X(G.fu-0.02), xb=G.W, y1=G.Y(G.finV(0.16)), y2=G.Y(G.finV(0.03));
-    c.fillStyle='#f47b20'; c.beginPath(); c.moveTo(xa,y2); c.quadraticCurveTo((xa+xb)/2,y1-(y2-y1)*0.9,xb,y1); c.lineTo(xb,G.Y(G.cf)); c.lineTo(xa,G.Y(G.cf)); c.fill();
-    c.fillStyle='#004590'; c.beginPath(); c.moveTo(xa,y2+(y2-y1)*0.35); c.quadraticCurveTo((xa+xb)/2,y1-(y2-y1)*0.35,xb,y1+(y2-y1)*0.45); c.lineTo(xb,G.Y(G.cf)); c.lineTo(xa,G.Y(G.cf)); c.fill();
-    title(G,'sxs_title.png',0.125,G.tv,G.hM*0.24); };
-  // Corendon: white, red corendon titles with the yellow dot, white fin with the red C and yellow dot
-  LIVERY.CAI=G=>{ G.wing='#ffffff'; G.body('#ffffff'); finBox(G.c,G,'#ffffff');
-    const v=G.finV(0.48), ch=G.chordM(v); G.img('cai_c.png',G.finMid(v),v,Math.min(ch*0.5,G.finHM()*0.45));
-    title(G,'cai_title.png',0.1,G.tv,G.hM*0.2); };
+  // Real liveries (2026-12-08, Omar: "logos must look exactly like the real ones"): FlightGear 737-800 liveries painted from photos of the
+  // real aircraft (FGMEMBERS/737-800YV, GPL; AJet composed from them by kaynak/tools/fg/fg_liveries.py). The B738 wears the texture itself
+  // (TEXLIV); every other type gets the same artwork projected: the side strip (titles, belly paint) in three parts - the front anchored
+  // at the nose and the rear at the tail at true proportions, the middle stretched - and the fin warped row by row onto its own fin.
+  const FGGEO={"fusL":[0,0,1927,219,0,1925,1,211],"fusR":[0,219,1935,217,1,1934,2,206],"finL":[0,436,659,425,0,423,[544,540,538,536,532,528,526,522,518,516,512,508,506,502,498,496,492,490,486,484,480,476,474,470,466,464,460,458,454,450,448,444,442,438,434,432,428,424,420,418,414,412,408,404,402,398,396,392,388,386,382,380,376,372,370,366,362,360,356,354,350,346,344,340,336,334,330,326,324,320,316,314,310,308,304,300,298,294,292,288,284,281,277,262,244,225,207,189,170,152,133,115,97,78,60,42,24,6,0,0,1,135,207,261,327,417],[655,657,657,655,655,653,653,651,651,649,649,647,647,645,645,643,643,642,641,640,639,638,637,636,635,634,633,632,631,630,629,629,627,627,625,625,623,623,621,621,620,619,617,617,615,615,614,613,612,611,610,609,609,607,607,605,605,603,602,601,601,599,599,597,597,595,595,594,593,592,591,590,589,588,587,586,585,584,583,582,581,581,579,579,577,577,575,575,573,573,571,571,569,569,567,567,566,565,564,563,562,561,561,559,559,557]],"finR":[659,436,659,425,0,423,[545,543,541,539,535,531,529,525,521,519,515,513,509,505,503,499,495,493,489,485,483,479,477,473,469,467,463,461,457,453,451,447,443,441,437,435,431,427,425,421,417,415,411,407,405,401,397,395,391,389,385,383,379,375,371,369,365,363,359,357,353,349,347,343,339,337,333,329,327,323,319,317,313,311,307,303,301,297,293,291,287,283,277,270,251,233,214,196,178,159,141,122,104,86,69,51,33,15,3,1,1,98,182,238,298,374],[656,658,658,658,657,656,655,654,653,652,651,650,649,648,648,646,646,644,643,642,642,640,640,638,638,636,636,635,634,633,632,631,630,628,628,627,626,625,624,623,622,622,620,620,618,618,616,616,614,614,612,612,610,610,609,608,607,606,605,604,603,602,601,600,599,598,597,596,596,594,594,592,592,590,590,589,588,586,586,584,584,582,582,581,580,579,578,577,576,576,574,573,572,571,570,570,568,568,566,566,564,564,563,562,561,560]]};   // atlas rects: fus [x,y,w,h, nose col, tail col, crown row, belly row]; fin [x,y,w,h, top row, root row, LE[], TE[] every 4 rows]
+  const FGART={THY:'THY',PGT:'PGT',SXS:'SXS',CAI:'CAI',TKJ:'AJT',AJA:'AJT'};
+  const FGCOL={THY:['#c90019','#cf0a2c'],PGT:['#ffb000','#ffb400'],SXS:['#1d4e9e','#1d4e9e'],CAI:['#e2231a','#e2231a'],AJT:['#0c1b42','#0c1b42']};   // winglet, fin base
+  const TEXLIV={B738:FGART};
+  function fgLivery(k){ return G=>{ const c=G.c, im=logoImg('fg/art_'+k+'.png'); G.wing=FGCOL[k][0]; c.fillStyle='#ffffff'; c.fillRect(0,0,G.W,G.H); finBox(c,G,'#ffffff'); c.fillStyle=FGCOL[k][1]; if(!im){ G.miss(); return; }
+    { const [sx,sy,sw,sh,c0,c1,r0,r1]=FGGEO[G.side?'fusR':'fusL'], yC=G.Y(G.cv), yB=G.Y(0), k=(yB-yC)/(r1-r0), y0=yC-r0*k-(yB-yC)*0.05, Hd=sh*k;   // 5 % up: the 737 window belt sits lower than on the Airbuses
+      const kh=G.hM/(r1-r0)/G.mpu, L=c1-c0, fa=Math.round(L*0.45), ra=Math.round(L*0.6), X0=G.X(0), X1=G.X(1), front=fa*kh, rear=(L-ra)*kh;
+      if(front+rear<X1-X0){ c.drawImage(im,sx+c0,sy,fa,sh,X0,y0,front+1,Hd); c.drawImage(im,sx+c0+ra,sy,L-ra,sh,X1-rear-1,y0,rear+1,Hd);
+        c.drawImage(im,sx+c0+fa,sy,ra-fa,sh,X0+front,y0,X1-X0-front-rear,Hd); }
+      else c.drawImage(im,sx+c0,sy,L,sh,X0,y0,X1-X0,Hd); }
+    { const [fx,fy,fw,fh,rt,rr,le,te]=FGGEO[G.side?'finR':'finL'], n=le.length;
+      for(let ty=Math.floor(G.Y(1))-2; ty<=Math.ceil(G.Y(G.cf-0.02)); ty++){ const v=1-ty/G.H, fr=clamp((v-G.cf)/(1-G.cf),0,1), r=rr-fr*(rr-rt);
+        const i=clamp((r-rt)/4,0,n-1), i0=Math.floor(i), i1=Math.min(n-1,i0+1), t=i-i0, sL=le[i0]+(le[i1]-le[i0])*t, sT=te[i0]+(te[i1]-te[i0])*t;
+        const tL=G.X(G.finLE(v)), tT=G.X(G.finTE(v)); if(sT-sL<2||tT-tL<1) continue;
+        const near=v<G.cf+0.1;   // just above the crown the tail cone runs on behind the fin: no paint past the fin edges there
+        if(near) c.fillRect(tL,ty,tT-tL,1.5); else c.fillRect(tL-(tT-tL)*0.03,ty,(tT-tL)*1.2,1.5);
+        const e=near?0:0.06, a=Math.max(0,sL-(sT-sL)*e), b=Math.min(fw,sT+(sT-sL)*e), ka=(tT-tL)/(sT-sL);
+        c.drawImage(im,fx+a,fy+r,b-a,1,tL-(sL-a)*ka,ty,(b-a)*ka,1.5); } } }; }
+  for(const al in FGART) LIVERY[al]=fgLivery(FGART[al]);
+  const fgTexC={}, fgMatC=new Map();
+  function fgTex(k){ if(fgTexC[k]) return fgTexC[k]; const mats=[], t=new THREE.TextureLoader().load('liv/fg/b738_'+k+'.jpg',()=>{ t.ok=true; for(const m of mats){ m.map=t; m.needsUpdate=true; } mats.length=0; });
+    t.flipY=false; t.encoding=THREE.LinearEncoding; t.wrapS=t.wrapT=THREE.RepeatWrapping; t.anisotropy=4; t.mats=mats; return fgTexC[k]=t; }
+  if(typeof document!=='undefined'&&typeof THREE!=='undefined'&&THREE.TextureLoader) for(const k of new Set(Object.values(FGART))) fgTex(k);   // preload: no flash of the model's own paint
   // AtlasGlobal: white, red atlasglobal titles, white fin with the red logo
   LIVERY.KKK=G=>{ G.wing='#ffffff'; G.body('#ffffff'); finBox(G.c,G,'#ffffff');
     const v=G.finV(0.5), ch=G.chordM(v); G.img('kkk_logo.png',G.finMid(v),v,Math.min(ch*0.62,G.finHM()*0.5));
@@ -498,6 +504,7 @@ const MODELS = (()=>{
         G.text=(str,u,v,h,col,w)=>{ const px=h*H; c.save(); c.translate(G.X(u),G.Y(v)); c.scale(side?-1:1,1); c.scale(mpv/mpu,1);
           c.fillStyle=col; c.font=(w||'bold')+' '+Math.round(px)+'px Arial,Helvetica,sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.fillText(str,0,0); c.restore(); };
         // image n centred at (u,v) (or with its forward edge at o.left), hM metres high; o.len = length in metres instead; o.rot (rad) turns it
+        G.miss=()=>{ missing=true; };
         G.img=(n,u,v,hM,o)=>{ o=o||{}; const im=logoImg(n); if(!im){ missing=true; return; }
           const ar=(im.naturalWidth||im.width)/(im.naturalHeight||im.height||1); let h=hM/mpv, w=h*ar; if(o.len){ w=o.len/mpv; h=w/ar; }
           if(o.left!=null) u=o.left+w*mpv/B.L/2;
@@ -512,16 +519,19 @@ const MODELS = (()=>{
   const livMats=new Map();
   function livMaterial(m,tex,B){ const k=m.uuid+'|'+tex.uuid; if(livMats.has(k)) return livMats.get(k);
     const n=m.clone(); n.onBeforeCompile=sh=>{
-      sh.uniforms.livMap={value:tex}; sh.uniforms.livB={value:new THREE.Vector4(B.L,B.bel,B.top,B.fin)}; sh.uniforms.livW={value:B.hw}; const wc=tex.livWing; sh.uniforms.livWing={value:wc?new THREE.Vector4(...new THREE.Color(wc).toArray(),1):new THREE.Vector4(0,0,0,0)}; sh.uniforms.livS={value:B.semi||1e3}; sh.uniforms.livT2={value:B.top2||B.top};
+      sh.uniforms.livMap={value:tex}; sh.uniforms.livB={value:new THREE.Vector4(B.L,B.bel,B.top,B.fin)}; sh.uniforms.livW={value:B.hw}; const wc=tex.livWing; sh.uniforms.livWing={value:wc?new THREE.Vector4(...new THREE.Color(wc).toArray(),1):new THREE.Vector4(0,0,0,0)}; sh.uniforms.livS={value:B.semi||1e3}; sh.uniforms.livT2={value:B.top2||B.top}; sh.uniforms.livCr={value:B.crn?new THREE.Vector3(B.crn[0],B.crn[1],1):new THREE.Vector3(0,0,0)};
       sh.vertexShader='attribute vec3 lvp;\nvarying vec3 vLvp;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vLvp=lvp;');
-      sh.fragmentShader='uniform sampler2D livMap;\nuniform vec4 livB;\nuniform float livW;\nuniform vec4 livWing;\nuniform float livS;\nuniform float livT2;\nvarying vec3 vLvp;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+      sh.fragmentShader='uniform sampler2D livMap;\nuniform vec4 livB;\nuniform float livW;\nuniform vec4 livWing;\nuniform float livS;\nuniform float livT2;\nuniform vec3 livCr;\nvarying vec3 vLvp;\n'+sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
   { float u=vLvp.z/livB.x, v=(vLvp.y-livB.y)/(livB.w-livB.y), cv=(livB.z-livB.y)/(livB.w-livB.y), ax=abs(vLvp.x);
     float ee=pow(ax/livW,2.0)+pow((vLvp.y-(livB.y+livB.z)*0.5)/((livB.z-livB.y)*0.5),2.0);   // on the fuselage skin, not the wing root
     vec3 fn=normalize(cross(dFdx(vLvp),dFdy(vLvp))); vec2 rd=normalize(vec2(vLvp.x,(vLvp.y-(livB.y+livB.z)*0.5)*livW/max(0.01,(livB.z-livB.y)*0.5)));
     float skin=smoothstep(0.35,0.55,abs(dot(fn.xy,rd)));   // surface faces outward from the fuselage axis (wing roots and walkways don't)
     float cf=(livT2-livB.y)/(livB.w-livB.y), cr=u>0.7?cf:cv;   // crown under the fin (lower than cv on a B747)
+    if(livCr.z>0.5) cr=mix(cv,(livCr.x+livCr.y*min(u,0.8)-livB.y)/(livB.w-livB.y),smoothstep(0.38,0.55,u));   // measured rear crown line
     float fus=step(ax,livW*1.06)*step(v,cr+0.03)*step(-0.02,v)*step(ee,1.3)*skin, fin=step(ax,livW*0.75)*step(cr+0.03,v)*step(0.55,u);
+    fin=max(fin,step(ax,livW*0.75)*step(cr-0.02,v)*step(0.72,u)*step(0.5,abs(fn.x)));   // upright fin sides right down to the crown
     fin=max(fin,step(0.72,u)*step(cr+0.03,v)*step(v,cr+0.16)*step(ax,livW*1.06));   // fin root fairing (the model's own type name / stripes sit there)
+    fin*=max(step(0.3,abs(fn.x)),step(cr+0.14,v));   // near the crown only upright faces: the tailplane root and the tail cone top stay unpainted
     vec4 L=texture2D(livMap,vec2(clamp(u,0.0,1.0),clamp(v,0.0,1.0)*0.5+(vLvp.x>0.0?0.0:0.5)));
     vec3 c=diffuseColor.rgb; float mx=max(c.r,max(c.g,c.b)), mn=min(c.r,min(c.g,c.b));
     // the livery covers all of the model's own paint (its airline/house colours, titles and logos); only the dark
@@ -537,7 +547,10 @@ const MODELS = (()=>{
     float rest=(1.0-max(fus,fin))*(1.0-wt*livWing.a)*smoothstep(0.25,0.4,sat)*step(0.1,mx)*livWing.a;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.88)*(0.8+0.2*mx),rest); }`); };
     n.extensions={derivatives:true}; n.customProgramCacheKey=()=>'liv'; livMats.set(k,n); return n; }
-  function applyLivery(m,type,airline,cs){ const key=liveryKey(type,airline,cs); if(!key||!GLB[type]||!GLB[type].userData.liv) return;
+  function applyLivery(m,type,airline,cs){
+    if(TEXLIV[type]&&TEXLIV[type][airline]){ const t=fgTex(TEXLIV[type][airline]);   // the model's own UV texture, swapped for the airline's real one
+      m.traverse(o=>{ if(!o.isMesh||!o.material.map) return; const id=o.material.uuid+'|'+t.uuid; let n=fgMatC.get(id); if(!n){ n=o.material.clone(); if(t.ok) n.map=t; else t.mats.push(n); fgMatC.set(id,n); } o.material=n; }); return; }   // the model's own paint shows until the texture has loaded
+    const key=liveryKey(type,airline,cs); if(!key||!GLB[type]||!GLB[type].userData.liv) return;
     const reg=/^TC-?[A-Z]{3}$/.test(cs||'')?(cs.replace(/^TC-?/,'TC-')):(cs||'');
     const tex=liveryTex(type,key,reg), B=GLB[type].userData.liv; if(!tex) return;
     m.traverse(o=>{ if(o.isMesh&&o.geometry.attributes.lvp&&!o.material.transparent) o.material=livMaterial(o.material,tex,B); }); }
