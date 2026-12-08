@@ -68,7 +68,7 @@ detay sayfaları ECC ile hizalandı). Sadece referans için; yollar eski ortama 
 
 ## Güncelleme 2026-11-28 (3D)
 - Taksi yolu çizim genişliği 2.0× (TWYW, uçak ölçeğiyle aynı); HP çizgileri HPW=11.5*TWYW.
-- Gerçek tip modelleri: `public/models3d/*.glb` (amvlab, CC BY 4.0, CREDITS.md). Kule `GLB_FILES` ile yükler,
+- Gerçek tip modelleri: `public/models3d/*.glb` (FlightGear GPL, CREDITS.md). Kule `GLB_FILES` ile yükler,
   `MODELS.useGLB` boyu tip L'ye ölçekler, gövde altını iniş takımının üstüne oturtur; el yapımı gövde gizlenir,
   iniş takımı ve ışık noktaları kalır. Dosya yüklenemezse eski model kullanılır. GLTFLoader (r128) derlemede `/*__GLTF__*/` yerine gömülür.
 

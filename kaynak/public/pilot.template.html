@@ -451,7 +451,7 @@ const TYPES={
   A359:{name:'Airbus A350',cat:'I',w:'H',vs:115,vmin:132,vmax:340,vtx:20,v1:150,vr:155,v2:162,vapp:150,vref:140,vclb:240,clb:3000,des:2200,acc:3.6,dec:4,rate:3,ceil:43000,gear:true} };
 const DIM={C172:[11,8.3],BE40:[13.3,14.8],GLF4:[23.7,26.9],GLF5:[28.5,29.4],DH8D:[28.4,32.8],BE50:[14.2,15.6],B738:[35.8,39.5],B763:[47.6,54.9],B744:[64.4,70.7],A320:[35.8,37.6],A310:[43.9,46.7],A359:[64.8,66.8]};
 // nose / main gear distance from the nose tip (m), same as the 3D models
-const GEARP={C172:[0.9,3.3],BE40:[2.2,7.5],GLF4:[3.0,13.3],GLF5:[3.1,14.6],DH8D:[2.6,14.8],B738:[4.0,21.2],B763:[5.0,29.0],B744:[6.0,37.0],A320:[5.1,19.5],A310:[4.8,24.0],A359:[6.0,35.0]};
+const GEARP={C172:[0.9,3.3],BE40:[2.2,7.5],GLF4:[3.0,13.3],GLF5:[3.1,14.6],DH8D:[2.6,14.8],B738:[4.0,21.2],B763:[5.0,29.0],B744:[7.2,34.8],A320:[5.1,19.5],A310:[4.8,24.0],A359:[4.8,33.5]};
 for(const k in TYPES){ TYPES[k].span=DIM[k][0]; TYPES[k].len=DIM[k][1]; TYPES[k].ng=GEARP[k][0]; TYPES[k].mg=GEARP[k][1]; }
 const VEHDIM={'Fire truck':[3,12],'Police':[1.9,4.6],'Ambulance':[2,6.5],'Follow-me':[1.9,5.2],'Passenger bus':[3,13.8],'Catering truck':[2.5,9]};
 const span=a=>a.kind==='veh'?(VEHDIM[a.type]||[2.5,6])[0]:a.perf.span, len=a=>a.kind==='veh'?(VEHDIM[a.type]||[2.5,6])[1]:a.perf.len;
@@ -479,7 +479,10 @@ const VEHNAME={'Fire truck':'İtfaiye','Police':'Polis','Ambulance':'Ambulans','
 const csT=x=>x?`${x.cs} (${x.kind==='veh'?(VEHNAME[x.type]||x.type):x.type})`:'';
 const AIRLINES=['THY','PGT','TKJ','AJA','SXS','CAI','KKK','—'];
 const AIRLINE_NAME={THY:'Turkish Airlines',PGT:'Pegasus',TKJ:'AJet',AJA:'AJet (eski kod)',SXS:'SunExpress',CAI:'Corendon',KKK:'AtlasGlobal','—':'Yok / GA (tescil)'};
-function airlineOf(cs){ const p=cs.slice(0,3).toUpperCase(); return AIRLINES.includes(p)?p:'—'; }
+// which of our types each airline really flies (Omar 2026-12-08: "THY has no 747, so no THY logo on it"); '—' (no airline / GA) fits every type
+const AIRLINE_TYPES={THY:['A320','B738','A359'],PGT:['A320','B738'],TKJ:['A320','B738'],AJA:['A320','B738'],SXS:['B738'],CAI:['B738'],KKK:['A320']};
+function airlineFits(al,type){ return al==='—'||!!(AIRLINE_TYPES[al]&&AIRLINE_TYPES[al].includes(type)); }
+function airlineOf(cs,type){ const p=cs.slice(0,3).toUpperCase(); return AIRLINES.includes(p)&&(!type||airlineFits(p,type))?p:'—'; }
 const APT={}; GEO.airports.forEach(a=>APT[a.c]=a);
 
 // ======================================================================
@@ -490,7 +493,7 @@ const isAir=a=>a.kind==='ac'&&a.air;
 function ssrNext(){ let s; do{ s=String(nextSsr++).padStart(4,'0'); }while(/[89]/.test(s)); return s; }
 function addAircraft(o){
   o.type=TYPES[o.type]?o.type:(OLDTYPE[o.type]||'A320'); const t=TYPES[o.type];
-  const a={ kind:'ac', id:'A'+Math.random().toString(36).slice(2,8), cs:o.cs.toUpperCase(), type:o.type, airline:o.airline||airlineOf(o.cs),
+  const a={ kind:'ac', id:'A'+Math.random().toString(36).slice(2,8), cs:o.cs.toUpperCase(), type:o.type, airline:airlineFits(o.airline||'—',o.type)?(o.airline||airlineOf(o.cs,o.type)):'—',
     adep:(o.adep||'').toUpperCase(), ades:(o.ades||'').toUpperCase(), wpt:o.wpt||'', sid:o.sid||'', eta:o.eta||'', rfl:o.rfl||'', rules:t.cat,
     ssr:o.ssr||ssrNext(), xpdr:'ALT', ident:0, rwy:o.rwy||activeRwy, pos:o.pos.slice(), hdg:norm360(o.hdg||0),
     alt:Math.max(ELEV,o.alt||ELEV), ias:o.spd||0, vs:0, turn:0, perf:t,
@@ -1898,7 +1901,9 @@ function openAdd(which){
 document.querySelectorAll('#dlgAdd [data-tab]').forEach(b=>b.onclick=()=>openAdd(b.dataset.tab));
 $('secVeh').hidden=true;
 $('aType').innerHTML=['V','I'].map(c=>`<optgroup label="${c==='V'?'VFR kategorisi':'IFR kategorisi'}">`+Object.keys(TYPES).filter(t=>TYPES[t].cat===c).map(t=>`<option value="${t}">${TYPES[t].name}</option>`).join('')+'</optgroup>').join(''); $('aType').value='A320'; $('aRules').value='I';
-$('aAl').innerHTML=AIRLINES.map(t=>`<option value="${t}">${t} · ${AIRLINE_NAME[t]||''}</option>`).join('');
+function alUI(){ const ty=$('aType').value, cur=$('aAl').value, ok=AIRLINES.filter(t=>airlineFits(t,ty));   // only the airlines that fly this type
+  $('aAl').innerHTML=ok.map(t=>`<option value="${t}">${t} · ${AIRLINE_NAME[t]||''}</option>`).join(''); $('aAl').value=ok.includes(cur)?cur:'—'; }
+alUI();
 const HPN=NODES.filter(n=>n.hp).sort((x,y)=>x.hp.localeCompare(y.hp,'tr',{numeric:true}));
 $('aStand').innerHTML=Object.keys(STANDS).sort((a,b)=>a.localeCompare(b,'tr',{numeric:true})).map(s=>`<option>${s}</option>`).join('');
 $('aHp').innerHTML=HPN.map(n=>`<option value="${n.id}">${n.hp}${n.hpType==='runway'?'':' (ara)'}</option>`).join('');
@@ -1915,9 +1920,9 @@ function locUI(){ const v=$('aLoc').value; document.querySelectorAll('#locRow [d
   if(v==='dir'){ const T=TYPES[$('aType').value], b=+$('aDir').value; $('aHdg').value=String(Math.round(norm360(b+180))).padStart(3,'0'); if(+$('aAlt').value<ELEV+1000) $('aAlt').value=Math.round((ELEV+3000)/100)*100; if(+$('aSpd').value<T.vmin) $('aSpd').value=Math.min(T.vmax,T.vapp+20); }
   if(v==='stand'||v==='hp'||v==='thr'){ $('aAlt').value=ELEV; $('aSpd').value=0; if(!$('aDep').value) $('aDep').value='LTAC'; } }
 $('aLoc').onchange=locUI; $('aDir').onchange=locUI; $('aNm').onchange=locUI; $('aEnd').onchange=locUI; locUI();
-$('aCs').oninput=()=>{ const al=airlineOf($('aCs').value); if(al!=='—') $('aAl').value=al; };
+$('aCs').oninput=()=>{ const al=airlineOf($('aCs').value,$('aType').value); if(al!=='—') $('aAl').value=al; };
 $('vType').innerHTML=VEHTYPES.map(v=>`<option value="${v}">${VEHNAME[v]}</option>`).join('');
-$('aType').onchange=()=>{ $('aRules').value=TYPES[$('aType').value].cat; locUI(); };
+$('aType').onchange=()=>{ $('aRules').value=TYPES[$('aType').value].cat; alUI(); locUI(); };
 // a point picked away from the aerodrome is an airborne start: fill altitude/speed/heading if they are still ground values
 function placeAirDefaults(w){ const d=dist(w,ARP)/NM, T=TYPES[$('aType').value]; if(d<1.5) return;
   if(+$('aAlt').value<=ELEV+50) $('aAlt').value=Math.round((ELEV+Math.min(Math.max(1500,d*318),T.ceil-ELEV))/100)*100;

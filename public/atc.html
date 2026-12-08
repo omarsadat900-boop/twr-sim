@@ -4004,8 +4004,8 @@ const MODELS = (()=>{
   const ENG3D={
     A320:{Lr:37.6,fan:[[5.76,2.35,11.41,0.93]]},  B738:{Lr:39.5,fan:[[5.21,1.94,13.71,0.88]]},
     B763:{Lr:54.9,fan:[[7.81,1.93,19.82,1.24]]},  A310:{Lr:46.7,fan:[[7.66,2.59,12.71,1.28]]},
-    B744:{Lr:71.81,fan:[[13.62,3.09,26.60,1.26],[21.60,3.69,34.19,1.2]]},   /* re-based 2026-12-08 when the nose cone came back (+1.1 m at the nose) */
-    A359:{Lr:66.8,fan:[[10.19,0.25,22.14,1.6]]},
+    B744:{Lr:70.7,fan:[[11.05,2.99,25.3,1.4],[19.51,4.08,33.3,1.4]]},   /* 2026-12-08: FlightGear 747-8i model (GPL) scaled to 747-400 length */
+    A359:{Lr:66.8,fan:[[10.34,3.36,22.6,1.65]]},   /* 2026-12-08: FlightGear A350XWB-900 model (GPL), levelled on its gear */
     BE40:{Lr:14.8,fan:[[1.45,1.95,8.25,0.42]]},  GLF5:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},  GLF4:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},
     DH8D:{Lr:32.8,prop:{hub:[4.4,3.22],z0:10.8,z1:11.22,r0:0.15,r1:2.3,blades:6}},
     C172:{Lr:8.3,prop:{hub:[0,1.32],z0:-0.2,z1:0.12,r0:0.06,r1:1.15,blades:2}},
@@ -4145,14 +4145,19 @@ const MODELS = (()=>{
     if(!isFinite(belly)) belly=box.min.y;
     const gearN=root.getObjectByName('gear'), hasGear=!!gearN; if(hasGear) belly=box.min.y;   // model brings its own landing gear: wheels on the ground
     // wheels (nodes 'wheel_N', geometry centred on the axle): kept under the gear so they retract with it, spun while rolling
-    const wheels=[]; const wl=[]; root.traverse(o=>{ if(/^wheel_\d+$/.test(o.name)) wl.push(o); });
+    const wheels=[]; const wl=[]; root.traverse(o=>{ if(/^wheel_\d+$/.test(o.name)&&new THREE.Box3().setFromObject(o).min.y-box.min.y<len*0.02) wl.push(o); });   // a 'hub' up in an engine (A320 spinner) is not a wheel
     for(const w of wl){ const b=new THREE.Box3().setFromObject(w); wheels.push({name:w.name,r:Math.max(0.2,(b.max.y-b.min.y)/2)}); if(gearN) gearN.attach(w); }
     // nose-wheel steering: the forward wheels go under one pivot at their middle, turned about the vertical (tower: o.g.userData.nsteer)
-    { const nw=wl.filter(w=>{ const b=new THREE.Box3().setFromObject(w); return (b.min.z+b.max.z)/2-box.min.z<len*0.3; });
+    let nw=[]; { nw=wl.filter(w=>{ const b=new THREE.Box3().setFromObject(w); return (b.min.z+b.max.z)/2-box.min.z<len*0.3; });
       if(nw.length&&nw.length<wl.length){ const par=nw[0].parent, c=new THREE.Vector3(); for(const w of nw){ const b=new THREE.Box3().setFromObject(w); c.add(b.getCenter(new THREE.Vector3())); }
         c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.userData.q0=st.quaternion.toArray(); st.updateMatrixWorld(true);   // q0: rest pose; steering is applied on top of it (Omar 2026-12-04: the wheel sat 90° off because it was overwritten)
         for(const w of nw) st.attach(w); } }
     const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
+    if(hasGear&&nw.length&&nw.length<wl.length){   // level the model on its own gear: some models sit nose-up with the nose wheel in the air
+      piv.updateMatrixWorld(true); const mw=wl.filter(w=>!nw.includes(w)), lo=a=>{ const b=new THREE.Box3(); for(const w of a) b.union(new THREE.Box3().setFromObject(w)); return b; };
+      const bn=lo(nw), bm=lo(mw), dy=bn.min.y-bm.min.y, dz=(bm.min.z+bm.max.z)/2-(bn.min.z+bn.max.z)/2;
+      if(Math.abs(dy)>0.05&&dz>1){ piv.rotation.x=-Math.atan2(dy,dz); piv.updateMatrixWorld(true);
+        const b2=new THREE.Box3().setFromObject(piv), bw=lo(wl); piv.position.y-=bw.min.y; piv.position.z-=b2.min.z; piv.position.x-=(b2.min.x+b2.max.x)/2; } }
     if(gearN) splitGear(type,piv,gearN,wl);
     const props3d=ENG3D[type]?cutProps(type,piv,s.L/ENG3D[type].Lr):[];
     root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
@@ -5654,7 +5659,7 @@ const objs=new Map(); window.__objs=objs;
 // real-type 3D models (glTF), loaded on demand the first time a type appears. Until the file arrives (or if it can't load)
 // the hand-built model is used. Sources and licences: public/models3d/CREDITS.md
 const GLB_FILES={ B738:['B738.glb','-x'], A320:['A320.glb','-x'], B744:['B744.glb','-x'], A310:['A310.glb','-x'], B763:['B763.glb','-x'],
-  DH8D:['DH8D.glb','-x'], GLF5:['GLF5.glb','-x'], GLF4:['GLF5.glb','-x'], C172:['C172.glb','-x'], BE40:['BE40.glb','-x'], A359:['A350.glb','+x'] }, GLB_REQ={};
+  DH8D:['DH8D.glb','-x'], GLF5:['GLF5.glb','-x'], GLF4:['GLF5.glb','-x'], C172:['C172.glb','-x'], BE40:['BE40.glb','-x'], A359:['A350.glb','-x'] }, GLB_REQ={};
 const VGLB_FILES={ 'Follow-me':['followme.glb','-x'], 'Passenger bus':['bus.glb','+z'] };
 const GLB_LDR=THREE.GLTFLoader?new THREE.GLTFLoader():null;
 function needVehGLB(type){ const f=VGLB_FILES[type]; if(!f||!GLB_LDR||GLB_REQ['v:'+type]) return; GLB_REQ['v:'+type]=1;
