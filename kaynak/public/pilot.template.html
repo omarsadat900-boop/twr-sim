@@ -2298,7 +2298,7 @@ function status(t){ $('edStatus').textContent=t; }
 function build(){ const L=ED.L, u=used(), map={}, nodes=[];
   L.nodes.forEach((n,i)=>{ if(!u.has(i)) return; map[i]=nodes.length; const m=Object.assign({},n); m.id=nodes.length; nodes.push(m); });
   const edges=L.edges.filter(e=>e.a!==e.b||e.pts.length>2).map(e=>({a:map[e.a],b:map[e.b],name:e.name||'TWY',kind:e.kind,len:+plen(e.pts).toFixed(1),pts:e.pts}));
-  const stands=L.stands.map(s=>{ const n=nodes.find(n=>dist(P(n),s.xy)<0.6); const o={id:s.id,apron:s.apron,xy:s.xy,hdg:s.hdg,lead_len:s.lead_len}; if(s.turn360) o.turn360=true; if(s.note) o.note=s.note; return o; });
+  const stands=L.stands.map(s=>{ const n=nodes.find(n=>dist(P(n),s.xy)<0.6); const o={id:s.id,apron:s.apron,xy:s.xy,hdg:s.hdg,lead_len:s.lead_len}; if(s.turn360) o.turn360=true; if(s.note) o.note=s.note; if(s.ext!=null) o.ext=s.ext; return o; });
   stands.forEach(s=>{ const i=nodes.findIndex(n=>dist(P(n),s.xy)<0.6); if(i<0) return; const e=edges.find(e=>e.a===i||e.b===i); if(!e) return;
     if(e.a===i){ e.a=e.b; e.b=i; e.pts=e.pts.slice().reverse(); } if(e.kind!=='runway'){ e.kind='leadin'; e.name='STAND '+s.id; }
     const p=e.pts; let acc=0,k=p.length-1,a=p[k]; while(k>0&&acc<30){ acc+=dist(p[k],p[k-1]); k--; a=p[k]; } s.hdg=+brg(a,p[p.length-1]).toFixed(1); s.lead_len=+plen(p).toFixed(1); });
