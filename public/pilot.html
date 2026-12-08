@@ -911,7 +911,7 @@ function stepAir(a,dt){
   { const fpa=Math.atan2(a.vs/60*0.3048,Math.max(30,a.gs||a.ias)*KT)*57.3, fl=a.nav==='app'&&a.app&&a.app.est&&a.ldg&&(a.alt-(RW[a.app.end].elev||ELEV))*0.3048<18, want=fl?(a.perf.w==='L'?6:5.5):clamp(fpa+(a.ias<a.perf.vapp+15?5:2),-6,18); a.pitch=(a.pitch||0)+clamp(want-(a.pitch||0),-2.5*dt,(fl?3:2.5)*dt); }   // flare below ~60 ft: nose up so the main gear touches first
   if(a.gearUp&&a.gearDown&&a.vs>100&&a.alt>ELEV+50){ a.gearDown=false; a.gearUp=false; a.status='Pozitif tırmanış, gear up'; renderStrips(); renderFMS(); }
   // speed
-  a.ias+=clamp(a.tgt.spd-a.ias,-(a.perf.w==='L'?2:1.5)*(a.sbrk?2:1)*dt,1.5*dt);   /* speedbrake out: slows down twice as fast */
+  a.ias+=clamp(a.tgt.spd-a.ias,-(a.perf.w==='L'?2:1.5)*(a.sbrk||(a.nav==='app'&&a.app&&a.app.slow&&a.ias>a.tgt.spd+3)?2:1)*dt,1.5*dt);   /* on a Vref approach (gear and flaps out) it also slows twice as fast */   /* speedbrake out: slows down twice as fast */
   const tas=a.ias*(1+0.02*(a.alt/1000)), w=windAt(), wv=hv(w.dir+180), v=hv(a.hdg);
   const gs=Math.max(40,tas-w.spd*Math.cos((w.dir-a.hdg)*D2R));   // heading is flown as track (no sideways drift)
   a.pos=[a.pos[0]+v[0]*gs*KT*dt, a.pos[1]+v[1]*gs*KT*dt]; a.gs=gs;
@@ -950,7 +950,7 @@ function approach(a,dt){
     if(along<2.5*NM && !a.app.visual){ a.app.ph='pos'; a.app.fd=12*NM; return; }
     if(a.app.sharp){   // short approach from abeam: descend while turning in, touch down where it can line up
       const vv=(a.gs||a.ias)*KT, roll=vv*vv/(2*a.perf.dec*KT*2.5)+50, td=Math.max(a.tdz||300,-along+Math.max(300,6*vv));   // firm braking after a short approach
-      a.tgt.alt=R.elev+clamp((along+td)/NM*350+Math.abs(xt)/NM*250,150,1000); dropSpd(a); a.tgt.spd=a.spdSet!=null?a.spdSet:a.perf.vapp+5;
+      a.tgt.alt=R.elev+clamp((along+td)/NM*350+Math.abs(xt)/NM*250,150,1000); dropSpd(a); a.tgt.spd=a.spdSet!=null?a.spdSet:a.perf.vref;
       if(a.app.ph==='turn') return;
       if(td>R.len-roll){ const t0=a.tdz; joinPattern(a,a.app.end,xt>0?'R':'L',{short:true,ldg:true}); a.tdz=t0;   // too far down the runway to stop: tight circuit instead
         a.status='Short approach '+a.cir.end+' · pist yetmez, kısa patern'; toast(`${a.cs}: pistin kalanı yetmiyor, kısa paternle dönüyor`); renderStrips(); renderFMS(); return; }
@@ -1015,7 +1015,7 @@ function entryPlan(a,C,D){ const R=RW[C.end], sd=patSide(C.end,C.hand), TL=turnL
 function joinPattern(a,E,hand,opt){
   if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki bir uçak seç.'); return; } a.climbLd=false; opt=opt||{};
   a.rwy=E; a.app=null; a.si=null; a.ldg=!!opt.ldg; a.nav='circuit'; a.forceTurn=0;
-  const C=a.cir={end:E,hand,leg:'entry',baseReq:!!opt.short,finalReq:!!opt.short,short:!!opt.short,slow:!opt.short}, R=RW[E], D=cirDims(a,C), sd=patSide(E,hand);
+  const C=a.cir={end:E,hand,leg:'entry',baseReq:!!opt.short,finalReq:!!opt.short,short:!!opt.short,slow:true}, R=RW[E], D=cirDims(a,C), sd=patSide(E,hand);
   const v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], al=v[0]*R.u[0]+v[1]*R.u[1], off=v[0]*sd[0]+v[1]*sd[1];
   const TL=turnLead(a), rh=Math.abs(norm180(a.hdg-R.qfu))<60;
   // already (nearly) on the downwind line with room before the base turn: just settle onto it; otherwise a 90° join
@@ -1029,7 +1029,7 @@ function circuit(a,dt){
   const C=a.cir, R=RW[C.end], D=cirDims(a,C), u=R.u, sd=patSide(C.end,C.hand), cAlt=R.elev+D.h;
   const v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], al=v[0]*u[0]+v[1]*u[1], off=v[0]*sd[0]+v[1]*sd[1];
   const dwH=norm360(R.qfu+180), baseH=norm360(R.qfu+(C.hand==='L'?90:-90)), dir=C.hand==='L'?-1:1, TL=turnLead(a);
-  const pre=C.short?'Short approach · ':'';
+  const pre=C.fin?'Final için · ':C.short?'Short approach · ':'';
   const leg=n=>{ C.leg=n; a.status=pre+({upwind:'Upwind',xwind:'Crosswind',join:'Downwind\'e katılıyor',downwind:'Downwind',baseturn:'Base dönüşü',base:'Base leg',finalturn:'Final dönüşü'})[n]+' '+C.end+(n==='downwind'&&C.baseReq&&!C.short?' · turn base':''); renderStrips(); renderFMS(); };
   a.tgt.alt=cAlt; autoSpd(a,C.slow?a.perf.vref:C.short?Math.min(patSpd(a),a.perf.vapp+20):patSpd(a));   // Omar 2026-12-03: joined downwind flies at its approach speed
   if(C.leg==='upwind'){ interceptLine(a,R.thr,R.qfu,20); if(a.alt>R.elev+300) leg('xwind'); return; }
@@ -1053,11 +1053,11 @@ function circuit(a,dt){
     if(Math.abs(norm180(a.hdg-baseH))<10){ a.forceTurn=0; C.baseAl=C.dA?-C.dA:Math.min(al,-0.4*NM); leg('base'); } return; }
   if(C.leg==='base'){ interceptLine(a,patP(C.end,C.hand,C.baseAl,0),baseH,20);
     if(C.short&&C.dA&&off<=1.15*TL+(a.gs||a.ias)*KT*1.2){   // short approach: roll straight into a curved final that ends on the centreline
-      a.forceTurn=0; a.nav='app'; a.app={end:C.end,est:true,visual:true,ph:'int',fd:0,fromPat:true,short:true}; a.status='Short approach final '+C.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); return; }
+      a.forceTurn=0; a.nav='app'; a.app={end:C.end,est:true,visual:true,ph:'int',fd:0,fromPat:true,short:true,slow:true}; a.status='Short approach final '+C.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); return; }
     if(C.finalReq&&off<=1.15*TL+(a.gs||a.ias)*KT*1.2){ if(off<0.9*TL) C.steep=true; leg('finalturn'); } return; }   // Turn Final given late: steeper (~30° bank) turn, so it still lines up
   if(C.leg==='finalturn'){ a.tgt.hdg=R.qfu; a.forceTurn=dir;
     const hd=Math.abs(norm180(a.hdg-R.qfu)); if(hd<12){ a.forceTurn=0; a.nav='app'; a.app={end:C.end,est:false,visual:true,ph:'int',fd:0,fromPat:true,short:C.short,steep:C.steep,slow:C.slow};
-      a.status=(C.short?'Short approach final ':'Final ')+C.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); } }
+      a.status=(C.short&&!C.fin?'Short approach final ':'Final ')+C.end+(a.ldg?' · iniş izni':''); renderStrips(); renderFMS(); } }
 }
 // orbit anywhere (Omar): remember what the aircraft was doing and pick it up again after the 360.
 // In the circuit it turns away from the runway (left-hand circuit: right orbit, right-hand: left orbit), so it never orbits over the runway.
@@ -1084,9 +1084,23 @@ function patCmd(k){ const a=SEL; if(!a||a.kind!=='ac'||!a.air){ toast('Havadaki 
     if(turned){ toast('Unable to cancel base leg. Aircraft has already initiated the base turn.',4000); return; }
     if(!C||!C.baseReq){ toast('İptal edilecek bir Turn Base talimatı yok.'); return; }
     C.baseReq=false; a.status=`Downwind ${C.end} (base iptal, downwind devam)`; }
-  if(k==='final'&&(!C||!['baseturn','base','finalturn'].includes(C.leg))){ // turn final from anywhere (downwind, entry, upwind, outside the circuit)
+  // Omar 2026-12-08: Turn Final while still in the circuit (downwind / joining / upwind / crosswind) used to cut straight at the
+  // runway from wherever the aircraft was, too close in to line up, so it went around. Now it means "base, then final": the
+  // aircraft flies on to its normal base point, turns base and then final at Vref without stopping on the base leg
+  if(k==='final'&&C&&!['baseturn','base','finalturn'].includes(C.leg)){ if(C.finalReq&&C.baseReq){ toast('Turn Final zaten verildi.'); return; }
+    C.baseReq=true; C.finalReq=true; C.ext=false; a.status=`${C.end} · turn base → final`; toast(`${a.cs} turn final RWY ${C.end}: base noktasında dönüp finale girecek`); renderStrips(); renderFMS(); return; }
+  if(k==='final'&&!C){ // turn final from outside the circuit (heading, after a go-around, ...)
+    if(a.nav==='app'&&a.app&&(a.app.est||a.app.fromPat)){ toast(`${a.cs} zaten final ${a.app.end}'de.`); return; }
     const E=C?C.end:(a.rwy&&RW[a.rwy]?a.rwy:activeRwy), R=RW[E], v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], side=v[0]*R.u[1]-v[1]*R.u[0];
-    a.climbLd=false; a.si=null; a.cir=null; a.rwy=E; a.nav='app'; a.app={end:E,est:false,visual:true,ph:'turn',fd:0,fromPat:true,slow:!!(C&&C.slow),dir:Math.abs(norm180(a.hdg-R.qfu))>100?(side<0?-1:1):0};
+    // Omar 2026-12-08: only cut straight in when there is room in front of the runway to line up (otherwise it went around:
+    // "Finali yakalayamadı"). Too close, beside or past the runway (e.g. right after a go-around): a tight circuit on the side it
+    // is on that ends on final, at Vref
+    { const al=-(v[0]*R.u[0]+v[1]*R.u[1]), hd=Math.abs(norm180(a.hdg-R.qfu)), sp=Math.max(a.ias,a.perf.vref), TL=sp*KT/(clamp(630/Math.max(60,sp),a.perf.rate||3,6)*D2R);
+      if(al<0.8*NM+Math.abs(side)+(hd>90?2.6:1.3)*TL){ const sL=patSide(E,'L'), hand=(v[0]*sL[0]+v[1]*sL[1])>=0?'L':'R', ldg=a.ldg, tdz=a.tdz;
+        const near=Math.abs(side)<1*NM&&al<1.5*NM&&al>-R.len-1.5*NM;   // over / just beside the runway (after a go-around): tight circuit; further out: normal circuit
+        joinPattern(a,E,hand,{short:near,ldg}); a.tdz=tdz; a.cir.fin=true; a.cir.baseReq=true; a.cir.finalReq=true; a.ga=false; if(a.perf.gear) a.gearDown=true;
+        a.status=`Final ${E} için ${near?'kısa ':''}patern (${hand==='L'?'sol':'sağ'})`+(a.ldg?' · iniş izni':''); toast(`${a.cs} turn final RWY ${E}: önce paterne girip base'ten finale dönecek`); renderStrips(); renderFMS(); return; } }
+    a.climbLd=false; a.si=null; a.cir=null; a.rwy=E; a.nav='app'; a.app={end:E,est:false,visual:true,ph:'turn',fd:0,fromPat:true,slow:true,dir:Math.abs(norm180(a.hdg-R.qfu))>100?(side<0?-1:1):0};
     if(a.perf.gear) a.gearDown=true; a.status='Final '+E+' (direkt)'+(a.ldg?' · iniş izni':''); toast(`${a.cs} turn final RWY ${E}`); renderStrips(); renderFMS(); return; }
   if(k==='final'){
     if(C.finalReq){ toast('Turn Final zaten verildi.'); return; } C.finalReq=true; a.status=`Base ${C.end} · turn final`; }
@@ -1316,6 +1330,17 @@ function tdzOf(E){ const R=RW[E]; const L=R.len||3000, out=[];
 const TDZL={}; const tdzLbl=(E,d)=>(TDZL[E]&&TDZL[E][d])||d+' m';
 // short approach after a go-around: a tight circuit on the side the aircraft is on, then lands at the chosen point
 function shortApp(a,E,d){ setMode(null); if(!a.air) return; const R=RW[E], v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], sL=patSide(E,'L'), hand=(v[0]*sL[0]+v[1]*sL[1])>=0?'L':'R';
+  a.spdSet=null; a.sbrk=false;
+  // Omar 2026-12-08: Short Approach pressed while the aircraft is still lined up with that runway (just after the go-around):
+  // it lands straight ahead at once at Vref, on a normal 3° slope from where it is: at the chosen point, or further down the
+  // runway if it is too high for that point, provided it can still stop on the runway that is left
+  { const {along,xt}=rwyFrame(a,E), hd=Math.abs(norm180(a.hdg-R.qfu)), h=Math.max(0,a.alt-R.elev), vv=Math.max(a.ias,a.perf.vref)*KT;
+    const td=Math.max(d,-along+h/318*NM), roll=vv*vv/(2*a.perf.dec*KT*2.5)+50;
+    if(Math.abs(xt)<150&&hd<20&&along<6*NM&&td<=R.len-roll&&td>=d){
+      a.climbLd=false; a.cir=null; a.si=null; a.rwy=E; a.ldg=true; a.ga=false; a.gearUp=false; if(a.perf.gear) a.gearDown=true; a.tdz=Math.round(td);
+      if(R.len-td<2200) a.stopD=Math.max(300,Math.round(R.len-td-80));
+      a.nav='app'; a.app={end:E,est:true,visual:true,ph:'int',fd:0,fromPat:true,short:true,slow:true,str:true}; a.tgt.alt=Math.min(a.alt,a.tgt.alt); a.tgt.spd=a.perf.vref;
+      a.status=`Short approach ${E} · düz iniş, TDZ ${a.tdz} m`; toast(`${a.cs} short approach RWY ${E}: düz ileri iniyor (TDZ ${a.tdz} m)`); renderStrips(); renderFMS(); return; } }
   joinPattern(a,E,hand,{short:true,ldg:true}); a.tdz=d; a.ga=false; a.gearUp=false; if(a.perf.gear) a.gearDown=true;
   // anywhere off the go-around track (e.g. abeam the runway on the downwind side): no circuit, no final. It turns towards the
   // runway right where it is, lines up and lands — at the chosen point, or further down the runway if it can't make that one
