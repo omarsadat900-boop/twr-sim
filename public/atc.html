@@ -3988,7 +3988,7 @@ const MODELS = (()=>{
     if(GLB[type]){ const T=GLB[type], own=T.userData.hasGear;
       for(const c of g.children) if(own||c!==gr) c.visible=false;
       const m=T.clone(); applyLivery(m,type,airline,cs); m.position.set(0,own?0:fusY-R,z0); g.add(m); g.userData.glb=true;
-      if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; }
+      if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; const lg=[]; g.userData.gear.traverse(o=>{ if(o.name==='gleg') lg.push(o); }); g.userData.legs=lg; g.userData.gdoor=g.userData.gear.getObjectByName('gdoor'); }
       g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); g.userData.nsteer=m.getObjectByName('nsteer');
       const pr=[], fans=[], blur=[]; m.traverse(o=>{ if(o.name==='prop3d') pr.push(o); else if(o.name==='fan3d') fans.push(o); });
       for(const p of pr){ const d=new THREE.Mesh(new THREE.CircleGeometry(p.userData.r,32),new THREE.MeshBasicMaterial({map:blurTex(),transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}));
@@ -4056,6 +4056,56 @@ const MODELS = (()=>{
   // propeller blur disc: faint, grows with speed so a turning propeller reads from the tower
   let BLURTEX=null; function blurTex(){ if(BLURTEX) return BLURTEX; const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d'), gr=x.createRadialGradient(64,64,6,64,64,64);
     gr.addColorStop(0,'rgba(40,44,48,0.9)'); gr.addColorStop(0.75,'rgba(40,44,48,0.55)'); gr.addColorStop(0.93,'rgba(230,230,230,0.6)'); gr.addColorStop(1,'rgba(40,44,48,0)'); x.fillStyle=gr; x.fillRect(0,0,128,128); BLURTEX=new THREE.CanvasTexture(c); return BLURTEX; }
+  // ---------- retractable gear of the glTF models (Omar 2026-12-08: the gear must not vanish at once) ----------
+  // The model's gear is one mesh. It is cut here into legs, one per wheel set (nose, left and right main, the 747's body
+  // gear), each turning about a hinge at the top of its leg: the nose leg folds forward, main legs fold in toward the
+  // fuselage (Dash 8: forward into the nacelles, 747 body gear: aft). The tower turns them with the pilot screen's gear
+  // value (6 s travel). Leg groups are named 'gleg', userData {ax: hinge axis in the gear's own frame, ang, nose}.
+  function splitGear(type,piv,gearN,wl){ piv.updateMatrixWorld(true);
+    const V=THREE.Vector3, cz=w=>new THREE.Box3().setFromObject(w).getCenter(new V());
+    const st=gearN.getObjectByName('nsteer'), nose=wl.filter(w=>st&&w.parent===st), mains=wl.filter(w=>!nose.includes(w));
+    const legs=[]; if(nose.length) legs.push({nose:true,w:nose,c:nose.map(cz)});
+    // main wheels: per side, sets more than 1.2 m apart across are separate legs
+    for(const sd of [-1,1]){ const ws=mains.map(w=>({w,c:cz(w)})).filter(o=>Math.sign(o.c.x)===sd||(sd>0&&o.c.x===0)).sort((p,q)=>Math.abs(p.c.x)-Math.abs(q.c.x));
+      let cur=null; for(const o of ws){ if(!cur||Math.abs(o.c.x)-Math.abs(cur.c[cur.c.length-1].x)>1.2){ cur={side:sd,w:[],c:[]}; legs.push(cur); } cur.w.push(o.w); cur.c.push(o.c); } }
+    const meshes=[]; if(gearN.isMesh) meshes.push(gearN); gearN.children.forEach(o=>{ if(o.isMesh&&!/^wheel_/.test(o.name)) meshes.push(o); });
+    // a model without wheel nodes (A310) keeps its gear whole: it shows/hides at mid-travel as before
+    if(!legs.length) return;
+    for(const L of legs){ const c=new V(); L.c.forEach(p=>c.add(p)); c.multiplyScalar(1/L.c.length); L.cen=c; L.top=-1e9; L.tri=[]; }
+    const sides=legs.filter(L=>!L.nose), inner=sides.length>2?Math.max(...sides.map(L=>Math.abs(L.cen.x)))*0.5:-1;
+    // cut every gear mesh's triangles to the nearest leg (horizontal distance to its wheels)
+    const a=new V(), b=new V(), cc=new V(), doors=[];
+    for(const m of meshes){ const g=m.geometry, P=g.attributes.position, idx=g.index?g.index.array:null, nt=(idx?idx.length:P.count)/3;
+      m.updateMatrixWorld(true);
+      for(let t=0;t<nt;t++){ const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2;
+        a.fromBufferAttribute(P,i0).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(P,i1).applyMatrix4(m.matrixWorld); cc.fromBufferAttribute(P,i2).applyMatrix4(m.matrixWorld);
+        const x=(a.x+b.x+cc.x)/3, z=(a.z+b.z+cc.z)/3; let best=null, bd=1e9; for(const L of legs){ const d=Math.hypot(x-L.cen.x,z-L.cen.z); if(d<bd){ bd=d; best=L; } }
+        if(bd>2.2){ doors.push([m,i0,i1,i2]); continue; }   /* far from every leg: a gear door on the belly, it stays put and closes */
+        best.tri.push([m,i0,i1,i2]); best.top=Math.max(best.top,a.y,b.y,cc.y); } }
+    const gq=gearN.getWorldQuaternion(new THREE.Quaternion()).invert(), gi=new THREE.Matrix4().copy(gearN.matrixWorld).invert();
+    const mode=type==='DH8D'?'fwd':null;
+    for(const L of legs){ if(!L.tri.length&&!L.w.length) continue;
+      const hingeW=new V(L.cen.x,Math.max(L.top,L.cen.y),L.cen.z), hingeL=hingeW.clone().applyMatrix4(gi);
+      const grp=new THREE.Group(); grp.name='gleg'; grp.position.copy(hingeL); gearN.add(grp); grp.updateMatrixWorld(true);
+      const f=L.nose||mode==='fwd'?'fwd':(Math.abs(L.cen.x)<inner?'aft':'in');
+      const axW=f==='in'?new V(0,0,1):new V(1,0,0), ang=f==='fwd'?Math.PI/2:f==='aft'?-Math.PI/2:-L.side*Math.PI/2;
+      grp.userData={ax:axW.applyQuaternion(gq).normalize().toArray(),ang,nose:!!L.nose};
+      triMeshes(grp,L.tri);
+      for(const w of L.w) grp.attach(w); if(L.nose&&st) grp.attach(st); }
+    if(doors.length){ const d=new THREE.Group(); d.name='gdoor'; gearN.add(d); d.updateMatrixWorld(true); triMeshes(d,doors); }
+    // the original gear meshes are now empty (kept so the node and its material stay where the rest of the code expects them)
+    for(const m of meshes){ const e=new THREE.BufferGeometry(); e.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,0,0,0,0,0,0],3)); e.setAttribute('normal',new THREE.Float32BufferAttribute([0,1,0,0,1,0,0,1,0],3)); e.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,0,0,0,0],2)); m.geometry=e; } }
+  // triangles [mesh,i0,i1,i2] copied into new meshes under grp (in grp's frame), one per source mesh
+  function triMeshes(grp,list){ const V=THREE.Vector3;
+      const byM=new Map(); for(const T of list){ if(!byM.has(T[0])) byM.set(T[0],[]); byM.get(T[0]).push(T); }
+      const toLeg=new THREE.Matrix4().copy(grp.matrixWorld).invert();
+      for(const [m,tris] of byM){ const g=m.geometry, P=g.attributes.position, N=g.attributes.normal, U=g.attributes.uv, M4=new THREE.Matrix4().multiplyMatrices(toLeg,m.matrixWorld), NM=new THREE.Matrix3().getNormalMatrix(M4);
+        const p=[], n=[], u=[], v=new V();
+        for(const T of tris) for(let j=1;j<4;j++){ const i=T[j]; v.fromBufferAttribute(P,i).applyMatrix4(M4); p.push(v.x,v.y,v.z);
+          if(N){ v.fromBufferAttribute(N,i).applyMatrix3(NM).normalize(); n.push(v.x,v.y,v.z); } if(U) u.push(U.getX(i),U.getY(i)); }
+        const ng=new THREE.BufferGeometry(); ng.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+        if(n.length) ng.setAttribute('normal',new THREE.Float32BufferAttribute(n,3)); else ng.computeVertexNormals(); if(u.length) ng.setAttribute('uv',new THREE.Float32BufferAttribute(u,2));
+        grp.add(new THREE.Mesh(ng,m.material)); } }
   // ---------- glTF models of the real types ----------
   // GLB[type] = template group: nose at z=0 pointing -Z, belly (lowest fuselage point) at y=0, centred on x, length = spec L.
   const GLB={};
@@ -4077,6 +4127,7 @@ const MODELS = (()=>{
         c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.userData.q0=st.quaternion.toArray(); st.updateMatrixWorld(true);   // q0: rest pose; steering is applied on top of it (Omar 2026-12-04: the wheel sat 90° off because it was overwritten)
         for(const w of nw) st.attach(w); } }
     const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
+    if(gearN) splitGear(type,piv,gearN,wl);
     const props3d=ENG3D[type]?cutProps(type,piv,s.L/ENG3D[type].Lr):[];
     root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
       if(old.map&&recolor&&old.map.image&&!old.map.__rc){ old.map.__rc=1;   // pixel recolour of the model's own paint (e.g. green -> Boeing blue)
@@ -5465,9 +5516,10 @@ function acLights(o){ const L=o.g.userData.lights||{}, out={};
     sp.position.set(L[k][0],L[k][1],L[k][2]); sp.renderOrder=6; o.g.add(sp); out[k]=sp; }
   const P=lampPos(o.g.userData.spec||{}); out.P=P;
   out.land=P.land.map(p=>lampSprite(o,p)); out.taxi=lampSprite(o,P.taxi);
+  out.landH=P.land.map(p=>lampSprite(o,p));   // soft halo round each landing lamp: the glare a bright lamp makes when it points at you
   // beams: landing lights reach far and dip slightly; the taxi light is aimed down at the taxiway ~12 fuselage radii ahead
   const s=Math.max(0.5,P.R/2);
-  out.landB=P.land.map(p=>{ const m=beamMesh(110*s,0.22*s,7*s,2.5); m.position.set(p[0],p[1],p[2]); o.g.add(m); return m; });
+  out.landB=P.land.map(p=>{ const m=beamMesh(160*s,0.25*s,9*s,2.5); m.position.set(p[0],p[1],p[2]); o.g.add(m); return m; });
   { const th=Math.atan2(P.taxi[1],Math.max(8,P.R*14))*180/Math.PI; const m=beamMesh(Math.max(12,P.R*20),0.18*s,4.5*s,th); m.position.set(...P.taxi); o.g.add(m); out.taxiB=m; }
   // lit patch on the ground ahead of the nose (night, on the ground): long and narrow, starting a little ahead of the nose
   const pool=new THREE.Mesh(POOL,new THREE.MeshBasicMaterial({map:GLOW,color:'#fff1d0',transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false}));
@@ -5479,7 +5531,7 @@ function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const gs=Mat
   const side=k=>X[k]&&Math.sign(lp.x)===Math.sign(X[k].position.x)&&fw>-0.34;   // nav lights: own side, 0..110° from the nose
   // every light is a point of fixed real size that never gets smaller than a few pixels: a sharp dot on the airframe
   // close up, a small star far away, never a glow bigger than the wing (sizes are glow diameters, ~2.5x the bright core)
-  const P=X.P, d3=lp.length()*gs||1, fw3=-lp.z/(lp.length()||1), beam=Math.max(0,fw-0.2)/0.8, vis=beam*beam;
+  const P=X.P, d3=lp.length()*gs||1, fw3=-lp.z/(lp.length()||1), beam=Math.max(0,fw-0.05)/0.95, vis=Math.sqrt(beam);   /* landing lights: wide, bright front sector (Omar 2026-12-08: brighter) */
   const H=Math.max(200,canvas.clientHeight||800), pxA=2*Math.tan(camera.fov*Math.PI/360)/H;   // one screen pixel, as a size at distance 1
   const lampS=(worldD,minPx)=>Math.max(worldD*gs/d3,minPx*pxA)/gs;
   const on=(k,v,wd,px)=>{ if(!X[k]) return; X[k].visible=!!v; if(v) X[k].scale.setScalar(lampS(wd,px)); };
@@ -5489,15 +5541,16 @@ function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const gs=Mat
   const strobe=(m&16)&&(sb<0.05||(sb>0.14&&sb<0.19)); on('strobeL',strobe,P.R*1.0,night?8:6); on('strobeR',strobe,P.R*1.0,night?8:6);   // strobes: brightest, still seen in daylight
   // landing / taxi lamps in the wing roots / on the nose gear
   const land=!!(m&2), taxi=!!(m&1)&&!land;
-  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*0.85,night?(air?9:8):(air?7:6))); s.material.opacity=Math.min(1,vis*(night?1:0.9)); } }
-  X.taxi.visible=(land||taxi)&&!air&&vis>0.01; if(X.taxi.visible){ X.taxi.scale.setScalar(lampS(P.R*0.8,night?7:5)); X.taxi.material.opacity=Math.min(1,vis*0.9); }
+  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*1.25,night?(air?15:13):(air?11:9))); s.material.opacity=Math.min(1,vis*1.2); } }
+  for(const s of X.landH){ s.visible=land&&vis>0.05; if(s.visible){ s.scale.setScalar(lampS(P.R*3,night?(air?28:22):(air?17:13))); s.material.opacity=vis*vis*(night?0.4:0.28); } }
+  X.taxi.visible=(land||taxi)&&!air&&vis>0.01; if(X.taxi.visible){ X.taxi.scale.setScalar(lampS(P.R*1.0,night?10:7)); X.taxi.material.opacity=Math.min(1,vis); }
   // beams: only at night, seen best from the side (from straight ahead the lamp itself is what you see, not the shaft)
   const sideK=Math.min(1,Math.max(0,(Math.sqrt(Math.max(0,1-fw3*fw3))-0.12)/0.5)), far=Math.min(1,Math.max(0.25,1600/d3));
-  for(const b of X.landB){ b.visible=night&&land; if(b.visible) b.material.uniforms.op.value=(air?0.3:0.22)*(0.25+0.75*sideK)*far; }
-  X.taxiB.visible=night&&(land||taxi)&&!air; if(X.taxiB.visible) X.taxiB.material.uniforms.op.value=0.3*(0.3+0.7*sideK)*far;
+  for(const b of X.landB){ b.visible=night&&land; if(b.visible) b.material.uniforms.op.value=(air?0.55:0.42)*(0.35+0.65*sideK)*far; }
+  X.taxiB.visible=night&&(land||taxi)&&!air; if(X.taxiB.visible) X.taxiB.material.uniforms.op.value=0.45*(0.35+0.65*sideK)*far;
   // ground patch: taxi light lights the taxiway just ahead; landing lights a longer strip of runway
   X.pool.visible=night&&!air&&(land||taxi);
-  if(X.pool.visible){ const Lz=land?P.L*1.15:P.L*0.5, Wx=land?P.R*4.2:P.R*2.6; X.pool.scale.set(Wx,1,Lz); X.pool.position.set(0,0.3,P.nose-Lz*0.8); X.pool.material.opacity=land?0.32:0.38; } }
+  if(X.pool.visible){ const Lz=land?P.L*1.5:P.L*0.6, Wx=land?P.R*5:P.R*3; X.pool.scale.set(Wx,1,Lz); X.pool.position.set(0,0.3,P.nose-Lz*0.8); X.pool.material.opacity=land?0.55:0.5; } }
 
 const st={ hdg:START.hdg, pitch:START.pitch, zoom:1 };
 const keys=new Set();
@@ -5584,7 +5637,7 @@ function needGLB(type){ const f=GLB_FILES[type]; if(!f||!GLB_LDR||GLB_REQ[type])
     for(const o of objs.values()) if(o.type===type) o.type='';   // rebuild aircraft already on screen with the new model
   },undefined,e=>console.warn('3D model yüklenemedi:',f[0],e&&e.message)); }
 const TRAFFIC_SCALE=2.0, VEH_SCALE=3.5, BUS_SCALE=3.0, VEHLEN={'Fire truck':12,'Police':4.6,'Ambulance':6.5,'Follow-me':5.2,'Passenger bus':13.8,'Catering truck':9};
-const NSQ=new THREE.Quaternion(), NSY=new THREE.Vector3(0,1,0);   // nose-wheel steering about the vertical
+const NSQ=new THREE.Quaternion(), NSY=new THREE.Vector3(0,1,0); const GAX=new THREE.Vector3();   /* gear leg hinge axis */   // nose-wheel steering about the vertical
 let lastTF=0;
 const INTERP_MS=250, CLK={off:0,s:[]};
 // sender->here clock offset: the smallest delay seen in the last 20 s, followed slowly (≤2 ms per second) so the render
@@ -5614,7 +5667,7 @@ function trafficFrame(now){
     if(!o.r){ o.r=[x,y]; o.ra=al; o.rh=hd; } else { o.r[0]=x; o.r[1]=y; o.ra=al; o.rh=hd; }
     const h=a.kind==='veh'?0:Math.max(0,(o.ra-DATA.elev_ft)*0.3048);
     MODELS.animate(o.g,now/1000,{eng:a.kind==='ac'&&a.eng!==false,ias:a.ias});
-    { const ud=o.g.userData; if(ud&&ud.gear&&!ud.gearFixed){ const k=typeof a.gear==='number'?a.gear:(a.gear===false?0:1), H=(ud.spec.gear.h||1)+(ud.spec.gear.wr||0.3)*2; if(ud.glbGear){ ud.gear.visible=k>0.5; } else { ud.gear.visible=k>0.03; ud.gear.scale.y=Math.max(0.03,k); ud.gear.position.y=(1-k)*H; } } }  // gear extends/retracts in step with the pilot screen
+    { const ud=o.g.userData; if(ud&&ud.gear&&!ud.gearFixed){ const k=typeof a.gear==='number'?a.gear:(a.gear===false?0:1), H=(ud.spec.gear.h||1)+(ud.spec.gear.wr||0.3)*2; if(ud.glbGear){ ud.gear.visible=k>0.01; if(ud.legs&&ud.legs.length){ for(const L of ud.legs){ const q=L.userData, kk=Math.min(1,Math.max(0,q.nose?k/0.85:(k-0.15)/0.85)), e=kk*kk*(3-2*kk); L.quaternion.setFromAxisAngle(GAX.fromArray(q.ax),(1-e)*q.ang); }  if(ud.gdoor) ud.gdoor.visible=k>0.3; } else ud.gear.visible=k>0.5; } else { ud.gear.visible=k>0.03; ud.gear.scale.y=Math.max(0.03,k); ud.gear.position.y=(1-k)*H; } } }  // gear extends/retracts in step with the pilot screen
     if(a.crash&&!o.fire){ o.fire=MODELS.fire(a.kind==='veh'?0.5:Math.max(0.6,Math.min(2.2,((MODELS.SPEC[a.type]||{}).L||30)/30))); scene.add(o.fire); }
     if(o.fire){ if(!a.crash){ scene.remove(o.fire); o.fire=null; } else { o.fire.position.set(o.r[0],h,-o.r[1]); MODELS.animateFire(o.fire,now/1000); } }
     o.kind=a.kind; if(o.lt) setAcLights(o,a.lt||0,now/1000,NIGHT_ON,!!a.air);
@@ -5641,11 +5694,64 @@ function trafficFrame(now){
         o.nst=(o.nst||0)+((o.nstT||0)-(o.nst||0))*Math.min(1,dt*3); const q0=NS.userData.q0; if(q0){ NS.quaternion.fromArray(q0).multiply(NSQ.setFromAxisAngle(NSY,-o.nst)); } else NS.rotation.y=-o.nst; } } o.g.rotation.y=-o.rh*Math.PI/180; o.g.rotation.x=a.kind==='ac'?pr:0; o.g.rotation.z=a.kind==='ac'?-o.rb*Math.PI/180:0;   // bank into air turns (right turn = right wing down)
     // traffic is drawn a fixed 20% larger; zooming in or out does not change its size
     const gs=a.kind==='veh'?(a.type==='Passenger bus'?BUS_SCALE:VEH_SCALE):TRAFFIC_SCALE; o.g.scale.setScalar(gs);
-    if(a.kind==='ac'){ tugFrame(o,a,SP,now,dt); svcFrame(o,a,SP,dt); } o.eng=a.kind==='ac'&&a.eng!==false; o.su=!!a.su;
+    if(a.kind==='ac'){ tugFrame(o,a,SP,now,dt); svcFrame(o,a,SP,dt); effFrame(o,a,SP,dt); } o.eng=a.kind==='ac'&&a.eng!==false; o.su=!!a.su;
     if(a.kind==='veh') for(const f of (o.g.userData.flashers||[])) if(f.sp){ const k=0.04/gs/Math.sqrt(st.zoom); f.sp.scale.set(k,k,1); }
   }
+  partFrame(dt);
   objs.forEach((o,id)=>{ if(!seen.has(id)){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); gseClear(o); objs.delete(id); } });
 }
+// ---------- touchdown tyre smoke and reverse thrust (Omar 2026-12-08) ----------
+// Tyre smoke: when an aircraft touches down (air -> ground at speed) each main gear leaves a puff of white rubber smoke
+// that stays where it was made on the runway, swells and drifts up as the aircraft rolls on; the nose wheel makes a
+// smaller one when it comes down. Reverse thrust: the pilot screen sends rev while the reversers are out (from ~1.2 s
+// after touchdown until 60 kt). On the jets the cascade ring behind each fan slides open (dark slatted band) and the
+// reversed air blows forward and out round the engines (pale gusts, much more on a wet or snowy runway); on the Dash 8
+// the propellers throw it forward. Particles are world-space sprites drawn at the aircraft scale.
+const SMOKE=(()=>{ const c=document.createElement('canvas'); c.width=c.height=64; const g=c.getContext('2d');
+  for(let i=0;i<14;i++){ const x=20+Math.random()*24, y=20+Math.random()*24, r=10+Math.random()*12, gr=g.createRadialGradient(x,y,0,x,y,r);
+    gr.addColorStop(0,'rgba(255,255,255,0.5)'); gr.addColorStop(0.5,'rgba(255,255,255,0.25)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=gr; g.fillRect(0,0,64,64); }
+  const m=g.getImageData(0,0,64,64), d=m.data; for(let y=0;y<64;y++) for(let x=0;x<64;x++){ const r=Math.hypot(x-31.5,y-31.5)/32, f=Math.max(0,1-r); d[(y*64+x)*4+3]*=f*f*(3-2*f); }
+  g.putImageData(m,0,0); return new THREE.CanvasTexture(c); })();
+const PARTS=[], PART_MAX=700, _pv=new THREE.Vector3(), _pw=new THREE.Vector3();
+function puff(pos,vel,o){ let p=PARTS.find(q=>!q.live);
+  if(!p){ if(PARTS.length>=PART_MAX) return; const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:SMOKE,transparent:true,depthWrite:false,opacity:0}));
+    sp.renderOrder=5; scene.add(sp); p={sp,v:new THREE.Vector3()}; PARTS.push(p); }
+  p.live=true; p.t=0; p.life=o.life; p.s0=o.s0; p.s1=o.s1; p.a0=o.a; p.drag=o.drag||0; p.up=o.up||0; p.sp.visible=true;
+  p.sp.position.copy(pos); p.v.copy(vel); p.sp.material.color.set(o.col||'#e9e9e6'); if(NIGHT_ON) p.sp.material.color.multiplyScalar(0.32);
+  p.sp.material.rotation=Math.random()*6.28; p.sp.scale.setScalar(o.s0); }
+function partFrame(dt){ for(const p of PARTS){ if(!p.live) continue; p.t+=dt; const t=p.t/p.life; if(t>=1){ p.live=false; p.sp.visible=false; continue; }
+  if(p.drag) p.v.multiplyScalar(Math.exp(-p.drag*dt)); p.v.y+=p.up*dt; p.sp.position.addScaledVector(p.v,dt);
+  const e=1-(1-t)*(1-t); p.sp.scale.setScalar(p.s0+(p.s1-p.s0)*e); p.sp.material.opacity=p.a0*(t<0.08?t/0.08:Math.pow(1-t,1.4)); } }
+const REVTEX=(()=>{ const c=document.createElement('canvas'); c.width=128; c.height=16; const g=c.getContext('2d'); g.fillStyle='#1c1f23'; g.fillRect(0,0,128,16);
+  g.fillStyle='#5b6168'; for(let x=0;x<128;x+=4) g.fillRect(x,0,1.5,16); g.fillStyle='#8c939b'; g.fillRect(0,0,128,2); g.fillRect(0,14,128,2);
+  const t=new THREE.CanvasTexture(c); t.wrapS=THREE.RepeatWrapping; t.repeat.set(6,1); return t; })();
+function rand(a,b){ return a+Math.random()*(b-a); }
+function effFrame(o,a,SP,dt){
+  if(!SP||!SP.gear) return; const ud=o.g.userData, gs=o.g.scale.x||1, R=SP.R||2, pc=(wxNow().inp||{}).precip, wet=pc&&pc!=='none'?1:0;
+  o.g.updateMatrixWorld(); const wp=o.g.position, vel=o.wpos&&dt>0?_pw.copy(wp).sub(o.wpos).divideScalar(dt):_pw.set(0,0,0); if(vel.length()>200) vel.set(0,0,0); o.wpos=(o.wpos||new THREE.Vector3()).copy(wp);
+  // touchdown: main gear smoke, then the nose wheel
+  if(o.wasAir&&!a.air&&(a.ias||0)>45){ o.tds=0.7; o.noseUp=true; } o.wasAir=!!a.air;
+  if(o.noseUp&&!a.air&&(a.pt||0)<0.4&&!(o.tds>0)){ o.noseUp=false; o.tdn=0.3; }
+  const G=SP.gear, z0=-SP.L/2;
+  if(o.tds>0){ o.tds-=dt; const f=Math.max(0,o.tds/0.7);
+    o.tdAcc=(o.tdAcc||0)+dt*55; const n=Math.floor(o.tdAcc); o.tdAcc-=n;   /* ~55 puffs a second per side, spread back along the stretch rolled since the last frame */
+    for(const sd of [-1,1]) for(let i=0;i<n;i++){ o.g.localToWorld(_pv.set(sd*G.track/2+rand(-0.4,0.4),(G.wr||0.5),z0+G.main+rand(-0.5,0.8))).addScaledVector(vel,-dt*Math.random());
+      puff(_pv,new THREE.Vector3(rand(-1.5,1.5),rand(0.8,2.2),rand(-1.5,1.5)).addScaledVector(vel,0.12),{life:rand(3,4.5),s0:R*1.3*gs,s1:R*(6+4*f)*gs,a:0.9*(0.45+0.55*f),drag:1.2,up:0.5,col:wet?'#d5dade':'#ececea'}); } }
+  if(o.tdn>0){ o.tdn-=dt; o.g.localToWorld(_pv.set(0,G.wr||0.4,z0+G.nose));
+    puff(_pv,new THREE.Vector3(rand(-1,1),rand(0.6,1.4),rand(-1,1)).addScaledVector(vel,0.12),{life:rand(1.8,2.6),s0:R*0.7*gs,s1:R*3*gs,a:0.45,drag:1.2,up:0.3}); }
+  // reversers
+  const want=a.rev?1:0; o.revK=(o.revK||0)+Math.max(-dt/1.2,Math.min(dt/1.2,want-(o.revK||0)));
+  const fans=ud.fans||[], props=ud.props||[];
+  if(o.revK>0&&fans.length&&!o.revG){ o.revG=fans.map(F=>{ const r=(F.children[0]&&F.children[0].geometry.parameters.radius||0.9)/0.9, c=o.g.worldToLocal(F.getWorldPosition(new THREE.Vector3()));
+      const m=new THREE.Mesh(new THREE.CylinderGeometry(r*1.2,r*1.2,1,28,1,true),new THREE.MeshLambertMaterial({map:REVTEX,side:THREE.DoubleSide}));
+      m.rotation.x=Math.PI/2; m.visible=false; o.g.add(m); return {m,c,r,len:(SP.eng&&SP.eng.len)||r*4}; }); }
+  if(o.revG) for(const E of o.revG){ const L=E.len*0.24*o.revK; E.m.visible=o.revK>0.02; E.m.scale.set(1,Math.max(0.01,L),1); E.m.position.set(E.c.x,E.c.y,E.c.z+E.len*0.5+L/2); }
+  if(o.revK>0.6&&(a.ias||0)>30){ const n=(wet?4:2.2)*dt*30, src=fans.length?(o.revG||[]).map(E=>({c:E.c,r:E.r,z:E.c.z+E.len*0.5})):props.map(P=>{ const c=o.g.worldToLocal(P.getWorldPosition(new THREE.Vector3())); return {c,r:(P.userData.r||2)*0.5,z:c.z}; });
+    const fw=new THREE.Vector3(0,0,-1).transformDirection(o.g.matrixWorld);
+    for(const E of src) for(let i=0;i<n;i++){ if(Math.random()>n-i) break; const an=rand(-0.6,Math.PI+0.6), ox=Math.cos(an)*(E.c.x>=0?1:-1), oy=Math.abs(Math.sin(an));   // out and up, away from the fuselage
+      o.g.localToWorld(_pv.set(E.c.x+ox*E.r*1.3,E.c.y+oy*E.r*1.1,E.z+rand(-0.3,0.6))).addScaledVector(vel,-dt*Math.random());
+      const out=new THREE.Vector3(ox,oy*0.8,0).transformDirection(o.g.matrixWorld);
+      puff(_pv,vel.clone().addScaledVector(fw,rand(18,30)).addScaledVector(out,rand(5,10)),{life:rand(0.9,1.5),s0:E.r*1.4*gs,s1:E.r*(wet?6:4.5)*gs,a:wet?0.38:0.22,drag:2.2,up:0.6,col:wet?'#e4e8ec':'#d9dcdf'}); } } }
 // ---------- ground service vehicles round a parked aircraft (turnaround) ----------
 // When an aircraft stands on a stand with its engines off, the ground vehicles for its size come and take their places:
 // passenger stairs + buses (not at a jet-bridge stand: there the bridge docks), fuel truck under the right wing, catering
@@ -5751,7 +5857,7 @@ function tugFrame(o,a,SP,now,dt){
   const T=o.tug; if(T.ph!==ph){ if(ph==='leave'){ T.h0=o.rh; T.nw=null; } T.ph=ph; T.t=0; } T.t+=dt;
   const hr=o.rh*Math.PI/180, u=[Math.sin(hr),Math.cos(hr)], nl=SP&&SP.gear?SP.L/2-SP.gear.nose:10;
   let nw=[o.r[0]+u[0]*nl,o.r[1]+u[1]*nl];               // true nose-wheel position (the aircraft is anchored on it)
-  let off=0, yaw=o.rh+180;                                // tug faces the aircraft, cradle on the nose wheel
+  let off=0, yaw=o.rh+180+(ph==='push'?(o.nst||0)*180/Math.PI:0);   // tug faces the aircraft, cradle on the nose wheel; while pushing it turns with the nose wheel (it is what steers it)
   if(ph==='connect'){ const f=Math.min(1,T.t/TUG_IN); off=60*(1-f)*(1-f); }
   else if(ph==='leave'){ if(!T.nw) T.nw=nw; nw=T.nw; const h0=T.h0*Math.PI/180; u[0]=Math.sin(h0); u[1]=Math.cos(h0);
     const f=Math.min(1,T.t/TUG_OUT); off=3+80*f*f; yaw=T.h0+180-180*Math.min(1,T.t/4); }
