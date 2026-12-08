@@ -5,7 +5,7 @@ import sys, re, json, struct, io, os
 import numpy as np
 from PIL import Image
 GEAR=re.compile(r'(^mg|^ng|nose.?gear|gear|tyre|tire|wheel|strut|axle|link|^rim|ngrim|steercyl|dragstrut|collar|torque|brake|bogie)',re.I)
-SKIP=re.compile(r'(shadow|light|cone|beam|flare|pushback|cockpit|pilot|panel|seat|yoke)',re.I)
+SKIP=re.compile(r'(shadow|light|(?<!nose)cone|beam|flare|pushback|cockpit|pilot|panel|seat|yoke)',re.I)
 def parse(path):
     L=open(path,encoding='latin-1').read().split('\n'); i=0; mats=[]
     while i<len(L) and not L[i].startswith('OBJECT'):
