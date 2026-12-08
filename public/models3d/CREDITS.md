@@ -51,5 +51,10 @@ The airline paint is drawn in the browser (`kaynak/public/models.js`, `LIVERY`) 
 |---|---|
 | thy_icon.svg, thy_title.svg, pgt_title.svg | Soaring Symbols (https://github.com/anhthang/soaring-symbols), Turkish Airlines and Pegasus vector logos (title cropped from the wordmark) |
 | tkj_a.png, tkj_title.png, sxs_title.png, cai_c.png, cai_title.png, kkk_logo.png, kkk_title.png | airline-logos collection (https://github.com/Jxck-S/airline-logos) |
+| fg/b738_THY/PGT/SXS/CAI.jpg, fg/art_*.png | FlightGear 737-800 liveries painted from photos of the real aircraft (https://github.com/FGMEMBERS/737-800YV, Models/Liveries-800: THY, PGT, SXS, CAI; GPL v2+). The B738 wears them as its texture; `art_*.png` holds their side and fin paint, projected onto the A320 and A350. Built by `kaynak/tools/fg/fg_liveries.py` |
+| fg/b738_AJT.jpg, fg/art_AJT.png | AJet, composed by the same script from the FlightGear Pegasus texture (paint removed), the AJet "A" and the AJet title above |
+
+Since 2026-12-08 the THY, Pegasus, AJet, SunExpress and Corendon liveries come from the FlightGear textures; the older Soaring Symbols / airline-logos files of those airlines are no longer drawn.
+`A320.glb`: the "AIRBUS A320" titles of its house texture were painted white (they showed through the airline paint).
 
 All logos and titles are trademarks of their airlines (Turkish Airlines, AJet, Pegasus, SunExpress, Corendon, AtlasGlobal). They are used here only to show the real liveries in this private, non-commercial training simulator.
