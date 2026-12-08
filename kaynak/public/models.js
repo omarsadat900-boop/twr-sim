@@ -204,7 +204,7 @@ const MODELS = (()=>{
       const pr=[], fans=[], blur=[]; m.traverse(o=>{ if(o.name==='prop3d') pr.push(o); else if(o.name==='fan3d') fans.push(o); });
       for(const p of pr){ const d=new THREE.Mesh(new THREE.CircleGeometry(p.userData.r,32),new THREE.MeshBasicMaterial({map:blurTex(),transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}));
         d.position.copy(p.position); d.position.z=p.userData.zc; d.visible=false; p.parent.add(d); blur.push(d); }
-      if(pr.length){ g.userData.props=pr; g.userData.blur=blur; } g.userData.fans=fans; }
+      if(pr.length){ g.userData.props=pr; g.userData.blur=blur; } g.userData.fans=fans; const spl=[]; m.traverse(o=>{ if(o.name==='spoiler') spl.push(o); }); g.userData.spoilers=spl; }
     return g;
   }
   // ---------- engines of the glTF models (Omar 2026-12-04: engines must turn after Start-Up) ----------
@@ -215,7 +215,7 @@ const MODELS = (()=>{
   const ENG3D={
     A320:{Lr:37.6,fan:[[5.76,2.35,11.41,0.93]]},  B738:{Lr:39.5,fan:[[5.21,1.94,13.71,0.88]]},
     B763:{Lr:54.9,fan:[[7.81,1.93,19.82,1.24]]},  A310:{Lr:46.7,fan:[[7.66,2.59,12.71,1.28]]},
-    B744:{Lr:70.7,fan:[[13.62,3.09,25.49,1.26],[21.60,3.69,33.08,1.2]]},
+    B744:{Lr:71.81,fan:[[13.62,3.09,26.60,1.26],[21.60,3.69,34.19,1.2]]},   /* re-based 2026-12-08 when the nose cone came back (+1.1 m at the nose) */
     A359:{Lr:66.8,fan:[[10.19,0.25,22.14,1.6]]},
     BE40:{Lr:14.8,fan:[[1.45,1.95,8.25,0.42]]},  GLF5:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},  GLF4:{Lr:29.4,fan:[[2.05,3.0,18.05,0.7]]},
     DH8D:{Lr:32.8,prop:{hub:[4.4,3.22],z0:10.8,z1:11.22,r0:0.15,r1:2.3,blades:6}},
@@ -317,6 +317,32 @@ const MODELS = (()=>{
         const ng=new THREE.BufferGeometry(); ng.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
         if(n.length) ng.setAttribute('normal',new THREE.Float32BufferAttribute(n,3)); else ng.computeVertexNormals(); if(u.length) ng.setAttribute('uv',new THREE.Float32BufferAttribute(u,2));
         grp.add(new THREE.Mesh(ng,m.material)); } }
+  // ---------- ground spoilers on the glTF models (Omar 2026-12-08) ----------
+  // Panels on the wing's upper surface, ahead of the flaps (58-74% chord), found on the model itself: at stations from the
+  // wing root out to ~62% of the half span the upper-surface profile is read from the vertices, giving leading and trailing
+  // edge and the surface height. Each panel spans two neighbouring stations and is hinged at its front edge; the tower
+  // raises them (userData.up = rotation that lifts the trailing edge). Named 'spoiler'.
+  const SPLMAT=new THREE.MeshLambertMaterial({color:'#d4d8dc',side:THREE.DoubleSide});
+  function spoilers(type,t,s){ if(type==='C172'||!s.wing) return; const L=s.L, R=s.R||2, half=s.wing.span/2, e=s.eng||{};
+    const meshes=[]; t.traverse(o=>{ if(o.isMesh&&o.geometry.attributes.lvp){ let p=o; while(p&&p!==t){ if(p.name==='gear'||/^wheel_/.test(p.name)) return; p=p.parent; } meshes.push(o); } });
+    t.updateMatrixWorld(true); const rc=new THREE.Raycaster(), dn=new THREE.Vector3(0,-1,0), o3=new THREE.Vector3();
+    const avoid=[]; if(e.type==='prop'||e.type==='rear') for(const x of [].concat(e.x||[])) avoid.push([Math.abs(x),(e.r||1)*1.8]);
+    const x0=R*1.15+0.3, x1=half*0.62, n=Math.max(3,Math.min(6,Math.round((x1-x0)/(L*0.045)))), bw=0.2;
+    for(const sd of [-1,1]){ const st=[];
+      for(let k=0;k<=n;k++){ const xi=x0+(x1-x0)*k/n; if(avoid.some(([ax,ar])=>Math.abs(xi-ax)<ar)){ st.push(null); continue; }
+        // upper surface: a ray straight down every 20 cm along the chord
+        const B=new Map(); for(let b=Math.ceil(L*0.2/bw);b<=Math.floor(L*0.78/bw);b++){ rc.set(o3.set(sd*xi,60,b*bw),dn); const h=rc.intersectObjects(meshes,false)[0]; if(h) B.set(b,h.point.y); }
+        if(B.size<4){ st.push(null); continue; } let cb=null, cy=-1e9; for(const [b,y] of B) if(y>cy){ cy=y; cb=b; }
+        let lo=cb, hi=cb; while(B.has(lo-1)&&cy-B.get(lo-1)<1.6) lo--; while(B.has(hi+1)&&cy-B.get(hi+1)<1.6) hi++;
+        const c=(hi-lo)*bw; if(c<0.8){ st.push(null); continue; } const yAt=z=>{ const b=Math.round(z/bw); return B.has(b)?B.get(b):cy; };
+        const zf=(lo+0.58*(hi-lo))*bw, za=(lo+0.74*(hi-lo))*bw; st.push({f:new THREE.Vector3(sd*xi,yAt(zf)+0.04,zf),a:new THREE.Vector3(sd*xi,yAt(za)+0.04,za)}); }
+      for(let k=0;k<n;k++){ const A=st[k], Bq=st[k+1]; if(!A||!Bq) continue;
+        const g=new THREE.Group(); g.name='spoiler'; g.position.copy(A.f);
+        const p=[0,0,0, Bq.f.x-A.f.x,Bq.f.y-A.f.y,Bq.f.z-A.f.z, Bq.a.x-A.f.x,Bq.a.y-A.f.y,Bq.a.z-A.f.z, A.a.x-A.f.x,A.a.y-A.f.y,A.a.z-A.f.z];
+        const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3)); geo.setIndex([0,1,2,0,2,3]); geo.computeVertexNormals();
+        const m=new THREE.Mesh(geo,SPLMAT); m.visible=false; g.add(m);
+        const ax=Bq.f.clone().sub(A.f).normalize(), aft=A.a.clone().sub(A.f), q=new THREE.Quaternion().setFromAxisAngle(ax,0.5);
+        g.userData={ax:ax.toArray(),up:aft.clone().applyQuaternion(q).y>aft.y?1:-1}; t.add(g); } } }
   // ---------- glTF models of the real types ----------
   // GLB[type] = template group: nose at z=0 pointing -Z, belly (lowest fuselage point) at y=0, centred on x, length = spec L.
   const GLB={};
@@ -348,6 +374,7 @@ const MODELS = (()=>{
       o.material=new THREE.MeshLambertMaterial({map:old.map||null,color:old.map?'#ffffff':old.color,side:THREE.DoubleSide,alphaTest:old.alphaTest||0,transparent:!!old.transparent,opacity:old.opacity}); });
     const t=new THREE.Group(); t.add(piv); t.userData.hasGear=hasGear; t.userData.wheels=wheels.map(w=>({name:w.name,r:w.r*k})); GLB[type]=t;
     t.updateMatrixWorld(true); t.userData.liv=livBake(t,s.L);
+    spoilers(type,t,s);   // after livBake: placed from the model's own wing surface
     for(const p of props3d) t.add(p);   // after livBake: the blades take no airline paint
     if(ENG3D[type]&&ENG3D[type].fan){ const f=s.L/ENG3D[type].Lr; for(const [x,y,z,r] of ENG3D[type].fan) for(const sd of [-1,1]){
       const F=fanFace(r*f); F.position.set(sd*x*f,y*f,(z+r*0.35)*f); t.add(F); } } }
