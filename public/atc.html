@@ -4352,7 +4352,14 @@ const MODELS = (()=>{
   // beacon glow: additive sprite with a fixed on-screen size, so the flash reads from the tower at any zoom
   let GLOWTEX=null; function glowTex(){ if(GLOWTEX) return GLOWTEX; const c=document.createElement('canvas'); c.width=c.height=64; const x=c.getContext('2d'), gr=x.createRadialGradient(32,32,0,32,32,32);
     gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(0.25,'rgba(255,255,255,0.85)'); gr.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle=gr; x.fillRect(0,0,64,64); GLOWTEX=new THREE.CanvasTexture(c); return GLOWTEX; }
-  function glow(c){ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(),color:c,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false,sizeAttenuation:false})); s.renderOrder=10; s.scale.set(0.016,0.016,1); s.visible=false; return s; }
+  // lamp glows sit on (or inside) the geometry of the lamp they belong to: a sprite or point that cuts through a mesh gets a ragged,
+  // flickering edge where the two depths are almost equal (worst on Apple GPUs). Draw it as if it stood b metres nearer the camera:
+  // same place and size on screen, but clear of its own lamp, and still hidden by anything really in front of it.
+  function nearBias(mat,b){ const B=(+b).toFixed(3), mv='mvPosition.xyz*=max(0.05,1.0-'+B+'/max(1e-3,length(mvPosition.xyz)));';
+    mat.onBeforeCompile=sh=>{ if(mat.isSpriteMaterial) sh.vertexShader=sh.vertexShader.replace('vec4 mvPosition = modelViewMatrix * vec4( 0.0, 0.0, 0.0, 1.0 );','vec4 mvPosition = modelViewMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ); '+mv);
+      else sh.vertexShader=sh.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n'+mv+' gl_Position = projectionMatrix * mvPosition;'); };
+    mat.customProgramCacheKey=()=>'nb'+B; return mat; }
+  function glow(c){ const s=new THREE.Sprite(nearBias(new THREE.SpriteMaterial({map:glowTex(),color:c,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,sizeAttenuation:false}),3)); s.renderOrder=10; s.scale.set(0.016,0.016,1); s.visible=false; return s; }
   function lightBar(g,y,z,w,colors,fl,rate){ colors.forEach((c,i)=>{ const on=M(c,true), off=M(new THREE.Color(c).multiplyScalar(0.18).getStyle(),true);
       const m=box(w/colors.length*0.9,0.3,0.4,on); m.position.set(-w/2+(i+0.5)*w/colors.length,y,z); g.add(m);
       const sp=glow(c); sp.position.copy(m.position); sp.position.y+=0.2; g.add(sp); fl.push({m,on,off,sp,ph:i%2?0.5:0,rate:rate||2.2}); }); }
@@ -4487,8 +4494,12 @@ const MODELS = (()=>{
   function vehicle(type){ const f=V[VTYPE[type]]||V.follow, g=f(); const T=VGLB[type]; if(!T) return g;
     // keep only the beacons (and their glow) of the hand-made vehicle, lifted to the roof of the real model
     const keep=new Set(); for(const fl of g.userData.flashers||[]){ keep.add(fl.m); if(fl.sp) keep.add(fl.sp); }
-    const top=Math.max(...[...keep].map(o=>o.position.y)); const dy=T.userData.h+0.15-top+0.2;
-    for(const c of [...g.children]) if(!keep.has(c)) g.remove(c); else { c.position.y+=dy; c.position.z*=0.6; }
+    // sit the beacon bar on the real roof under it (a ray straight down), not on top of the model's bounding box
+    const bars=[...keep].filter(o=>o.isMesh), bot=Math.min(...bars.map(o=>o.position.y-0.15)), zc=bars.reduce((t,o)=>t+o.position.z,0)/Math.max(1,bars.length)*0.6;
+    if(T.userData.roof==null||T.userData.roofZ!==zc){ T.updateMatrixWorld(true); const rc=new THREE.Raycaster(new THREE.Vector3(0,T.userData.h+5,zc),new THREE.Vector3(0,-1,0)), hit=rc.intersectObject(T,true)[0];
+      T.userData.roof=hit?hit.point.y:T.userData.h; T.userData.roofZ=zc; }
+    const dy=T.userData.roof+0.02-bot-0.06;   /* bar made slimmer (0.18 m) like a real roof light bar */
+    for(const c of [...g.children]) if(!keep.has(c)) g.remove(c); else { c.position.y+=dy; c.position.z*=0.6; if(c.isMesh) c.scale.y=0.6; else c.position.y-=0.12; }
     g.add(T.clone()); return g; }
   // flasher animation: call every frame with time in seconds
   function animate(g,t,state){
@@ -4502,7 +4513,7 @@ const MODELS = (()=>{
     if(u.fans&&u.fans.length) u.fans.forEach(f=>f.rotation.z+=run*8*dt);
     if(u.blur) u.blur.forEach(b=>{ b.visible=u.spool>0.15; b.material.opacity=0.28*u.spool; });
   }
-  return { _GLB:GLB, aircraft, vehicle, tug, animate, useGLB, useVehGLB, hasVehGLB:t=>!!VGLB[t], hasGLB:t=>!!GLB[t], SPEC:S, VTYPE };
+  return { _GLB:GLB, nearBias, aircraft, vehicle, tug, animate, useGLB, useVehGLB, hasVehGLB:t=>!!VGLB[t], hasGLB:t=>!!GLB[t], SPEC:S, VTYPE };
 })();
 // ---------- fire effect for a crash (GND-05) ----------
 MODELS.fire=function(size){ const g=new THREE.Group(), k=size||1, parts=[];
@@ -5431,7 +5442,7 @@ const PBBS=[], GATE_MASTS=[];
       sign.position.set(sq[0],TH+4.6,-sq[1]); sign.rotation.y=Math.atan2(-f[0],f[1]); g.add(sign);
       // apron floodlight mast beside the gate
       const mq=[C[0]+l[0]*(TW/2+3.5),C[1]+l[1]*(TW/2+3.5)], mast=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.4,25,8),steel); mast.position.set(mq[0],12.5,-mq[1]); g.add(mast);
-      const head=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.9,1.0),dark); head.position.set(mq[0],25.2,-mq[1]); head.rotation.y=th; g.add(head); GATE_MASTS.push([mq[0],mq[1],25]); }
+      const head=new THREE.Mesh(new THREE.BoxGeometry(2.6,0.9,1.0),dark); head.position.set(mq[0],25.2,-mq[1]); head.rotation.y=th; g.add(head); GATE_MASTS.push([mq[0],mq[1],24.6]); }
     // drum: the round housing where the tunnel turns, on its own column
     { const d=new THREE.Mesh(new THREE.CylinderGeometry(2.4,2.4,3.9,24),drumM); d.position.set(R[0],deck+1.95,-R[1]); g.add(d);
       const rim=new THREE.Mesh(new THREE.CylinderGeometry(2.5,2.5,0.35,24),white); rim.position.set(R[0],deck+3.95,-R[1]); g.add(rim);
@@ -5509,7 +5520,7 @@ const GLOW=(()=>{ const c=document.createElement('canvas'); c.width=c.height=64;
 function ptsLayer(list,size){ const g=new THREE.BufferGeometry(), P=[], C=[], col=new THREE.Color();
   for(const [x,y,h,c] of list){ P.push(x,h,-y); col.set(c); C.push(col.r,col.g,col.b); }
   g.setAttribute('position',new THREE.Float32BufferAttribute(P,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
-  const p=new THREE.Points(g,new THREE.PointsMaterial({size,sizeAttenuation:false,vertexColors:true,map:GLOW,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending})); p.renderOrder=5; return p; }
+  const p=new THREE.Points(g,MODELS.nearBias(new THREE.PointsMaterial({size,sizeAttenuation:false,vertexColors:true,map:GLOW,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}),2)); p.renderOrder=5; return p; }
 const NIGHT=new THREE.Group(); NIGHT.visible=false; scene.add(NIGHT);
 const DIRL={};   // '03'/'21' -> group of direction-dependent lights
 const PAPI={};
@@ -5556,7 +5567,7 @@ const along=(L,step)=>{ const out=[]; for(let s=0;s<=L+0.1;s+=step) out.push(Mat
     for(let i=0;i<S.length;i+=2){ const A=S[i], B=S[Math.min(i+1,S.length-1)], f=hv2(A.hdg), mf=Math.min(24,Math.max(12,Math.min(A.ext??14,B.ext??14)+10)), x=(A.xy[0]+B.xy[0])/2+f[0]*mf, y=(A.xy[1]+B.xy[1])/2+f[1]*mf;
       const m=new THREE.Mesh(mastG,mastM); m.position.set(x,12.5,-y); scene.add(m);
       const hd=new THREE.Mesh(headG,headM); hd.position.set(x,25.3,-y); hd.rotation.y=Math.atan2(f[0],f[1]); scene.add(hd);
-      masts.push([x,y,25,'#ffe2b0']); } }
+      masts.push([x,y,24.55,'#ffe2b0']); } }
   for(const [x,y,hh] of GATE_MASTS) masts.push([x,y,hh,'#ffe2b0']);
   NIGHT.add(ptsLayer(masts,10));
   // stop bars: red row across the taxiway at every runway holding point
@@ -5600,10 +5611,10 @@ function lampPos(sp){ const L=sp.L||30, R=sp.R||1.5, z0=-L/2, G=sp.gear||{h:2,wr
   const ex=e.type==='fan'?e.x[0]:e.type==='prop'?e.x:half*0.45, x=xr+(ex-xr)*(e.type==='prop'?0.55:0.4), f=(x-xr)/Math.max(0.1,half-xr);
   const zLE=z0+w.zw+f*w.sw, yLE=wy+f*w.dh;
   return { land:[[-x,yLE-R*0.05,zLE-0.25-R*0.15],[x,yLE-R*0.05,zLE-0.25-R*0.15]], taxi:[0,G.wr*2+G.h*0.45,z0+G.nose-Math.max(0.35,R*0.3)], nose:z0, R, L }; }
-function lampSprite(o,p){ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:GLOW,color:'#fff6e0',transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:false}));
+function lampSprite(o,p){ const s=new THREE.Sprite(MODELS.nearBias(new THREE.SpriteMaterial({map:GLOW,color:'#fff6e0',transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:false}),4));
   s.position.set(p[0],p[1],p[2]); s.renderOrder=7; s.visible=false; o.g.add(s); return s; }
 function acLights(o){ const L=o.g.userData.lights||{}, out={};
-  for(const k in LTC){ if(!L[k]) continue; const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:GLOW,color:LTC[k],transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:false}));
+  for(const k in LTC){ if(!L[k]) continue; const sp=new THREE.Sprite(MODELS.nearBias(new THREE.SpriteMaterial({map:GLOW,color:LTC[k],transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,sizeAttenuation:false}),4));
     sp.position.set(L[k][0],L[k][1],L[k][2]); sp.renderOrder=6; o.g.add(sp); out[k]=sp; }
   const P=lampPos(o.g.userData.spec||{}); out.P=P;
   out.land=P.land.map(p=>lampSprite(o,p)); out.taxi=lampSprite(o,P.taxi);
@@ -5786,7 +5797,7 @@ function trafficFrame(now){
     // traffic is drawn a fixed 20% larger; zooming in or out does not change its size
     const gs=a.kind==='veh'?(a.type==='Passenger bus'?BUS_SCALE:VEH_SCALE):TRAFFIC_SCALE; o.g.scale.setScalar(gs);
     if(a.kind==='ac'){ tugFrame(o,a,SP,now,dt); svcFrame(o,a,SP,dt); effFrame(o,a,SP,dt); } o.eng=a.kind==='ac'&&a.eng!==false; o.su=!!a.su;
-    if(a.kind==='veh') for(const f of (o.g.userData.flashers||[])) if(f.sp){ const k=0.04/gs/Math.sqrt(st.zoom); f.sp.scale.set(k,k,1); }
+    if(a.kind==='veh') flashSize(o.g,gs);
   }
   partFrame(dt);
   objs.forEach((o,id)=>{ if(!seen.has(id)){ scene.remove(o.g); if(o.fire) scene.remove(o.fire); if(o.tug) scene.remove(o.tug.g); gseClear(o); objs.delete(id); } });
@@ -5796,8 +5807,8 @@ function trafficFrame(now){
 // that stays where it was made on the runway, swells and drifts up as the aircraft rolls on; the nose wheel makes a
 // smaller one when it comes down. Reverse thrust: the pilot screen sends rev while the reversers are out (from ~1.2 s
 // after touchdown until 60 kt). On the jets the cascade ring behind each fan slides open (dark slatted band) and the
-// reversed air blows forward and out round the engines (pale gusts, much more on a wet or snowy runway); on the Dash 8
-// the propellers throw it forward. Particles are world-space sprites drawn at the aircraft scale.
+// reversed air is invisible on a dry runway; on a wet or snowy one it lifts a low spray off the surface ahead of the
+// engines (on the Dash 8 ahead of the propellers). Particles are world-space sprites drawn at the aircraft scale.
 const SMOKE=(()=>{ const c=document.createElement('canvas'); c.width=c.height=64; const g=c.getContext('2d');
   for(let i=0;i<14;i++){ const x=20+Math.random()*24, y=20+Math.random()*24, r=10+Math.random()*12, gr=g.createRadialGradient(x,y,0,x,y,r);
     gr.addColorStop(0,'rgba(255,255,255,0.5)'); gr.addColorStop(0.5,'rgba(255,255,255,0.25)'); gr.addColorStop(1,'rgba(255,255,255,0)'); g.fillStyle=gr; g.fillRect(0,0,64,64); }
@@ -5840,12 +5851,13 @@ function effFrame(o,a,SP,dt){
       const m=new THREE.Mesh(new THREE.CylinderGeometry(r*1.2,r*1.2,1,28,1,true),new THREE.MeshLambertMaterial({map:REVTEX,side:THREE.DoubleSide}));
       m.rotation.x=Math.PI/2; m.visible=false; o.g.add(m); return {m,c,r,len:(SP.eng&&SP.eng.len)||r*4}; }); }
   if(o.revG) for(const E of o.revG){ const L=E.len*0.24*o.revK; E.m.visible=o.revK>0.02; E.m.scale.set(1,Math.max(0.01,L),1); E.m.position.set(E.c.x,E.c.y,E.c.z+E.len*0.5+L/2); }
-  if(o.revK>0.6&&(a.ias||0)>30){ const n=(wet?4:2.2)*dt*30, src=fans.length?(o.revG||[]).map(E=>({c:E.c,r:E.r,z:E.c.z+E.len*0.5})):props.map(P=>{ const c=o.g.worldToLocal(P.getWorldPosition(new THREE.Vector3())); return {c,r:(P.userData.r||2)*0.5,z:c.z}; });
+  /* Omar 2026-12-08: no smoke out of the engines in reverse. Reversed air is invisible on a dry runway; only on a wet or snowy one does it lift a low spray off the surface ahead of the engines */
+  if(wet&&o.revK>0.6&&(a.ias||0)>30){ const n=1.6*dt*30, src=fans.length?(o.revG||[]).map(E=>({c:E.c,r:E.r,z:E.c.z+E.len*0.5})):props.map(P=>{ const c=o.g.worldToLocal(P.getWorldPosition(new THREE.Vector3())); return {c,r:(P.userData.r||2)*0.5,z:c.z}; });
     const fw=new THREE.Vector3(0,0,-1).transformDirection(o.g.matrixWorld);
-    for(const E of src) for(let i=0;i<n;i++){ if(Math.random()>n-i) break; const an=rand(-0.6,Math.PI+0.6), ox=Math.cos(an)*(E.c.x>=0?1:-1), oy=Math.abs(Math.sin(an));   // out and up, away from the fuselage
-      o.g.localToWorld(_pv.set(E.c.x+ox*E.r*1.3,E.c.y+oy*E.r*1.1,E.z+rand(-0.3,0.6))).addScaledVector(vel,-dt*Math.random());
-      const out=new THREE.Vector3(ox,oy*0.8,0).transformDirection(o.g.matrixWorld);
-      puff(_pv,vel.clone().addScaledVector(fw,rand(18,30)).addScaledVector(out,rand(5,10)),{life:rand(0.9,1.5),s0:E.r*1.4*gs,s1:E.r*(wet?6:4.5)*gs,a:wet?0.38:0.22,drag:2.2,up:0.6,col:wet?'#e4e8ec':'#d9dcdf'}); } } }
+    for(const E of src) for(let i=0;i<n;i++){ if(Math.random()>n-i) break; const ox=(E.c.x>=0?1:-1)*rand(0.2,1.2);   /* on the runway under and beside the engine, blown forward and a little outward */
+      o.g.localToWorld(_pv.set(E.c.x+ox*E.r,rand(0.15,0.5),E.z-rand(0,E.r*2))).addScaledVector(vel,-dt*Math.random());
+      const out=new THREE.Vector3(ox,0,0).transformDirection(o.g.matrixWorld);
+      puff(_pv,vel.clone().addScaledVector(fw,rand(8,14)).addScaledVector(out,rand(2,5)),{life:rand(0.8,1.3),s0:E.r*1.0*gs,s1:E.r*3.5*gs,a:0.2,drag:2.4,up:0.25,col:'#dfe4e8'}); } } }
 // ---------- ground service vehicles round a parked aircraft (turnaround) ----------
 // When an aircraft stands on a stand with its engines off, the ground vehicles for its size come and take their places:
 // passenger stairs + buses (not at a jet-bridge stand: there the bridge docks), fuel truck under the right wing, catering
@@ -5958,8 +5970,12 @@ function tugFrame(o,a,SP,now,dt){
   const x=nw[0]+u[0]*off, y=nw[1]+u[1]*off, g=T.g;
   if(T.lp){ const dd=Math.hypot(x-T.lp[0],y-T.lp[1]); if(dd<60) for(const w of g.userData.tugWheels) w.n.rotation.x+=dd/(w.r*TRAFFIC_SCALE); } T.lp=[x,y];
   g.position.set(x,0,-y); g.rotation.y=-yaw*Math.PI/180; MODELS.animate(g,now/1000);
-  for(const f of g.userData.flashers) if(f.sp){ const k=0.04/TRAFFIC_SCALE/Math.sqrt(st.zoom); f.sp.scale.set(k,k,1); }
+  flashSize(g,TRAFFIC_SCALE);
 }
+// vehicle beacon glow: like the aircraft lamps, a fixed real size (about 0.9 m across) that never gets smaller than a few pixels
+const _fsv=new THREE.Vector3();
+function flashSize(g,gs){ const F=g.userData.flashers; if(!F||!F.length) return; const d=Math.max(1,_fsv.copy(g.position).distanceTo(camera.position)), H=Math.max(200,canvas.clientHeight||800);
+  const k=Math.max(0.9/d,(NIGHT_ON?5:3)*2*Math.tan(camera.fov*Math.PI/360)/H)/gs; for(const f of F) if(f.sp) f.sp.scale.set(k,k,1); }
 
 // ---------- weather effects seen from the tower (rain, snow, storm, visibility) ----------
 const fx=document.getElementById('fx'), fc=fx.getContext('2d');
