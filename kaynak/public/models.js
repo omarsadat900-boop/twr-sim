@@ -199,7 +199,7 @@ const MODELS = (()=>{
     if(GLB[type]){ const T=GLB[type], own=T.userData.hasGear;
       for(const c of g.children) if(own||c!==gr) c.visible=false;
       const m=T.clone(); applyLivery(m,type,airline,cs); m.position.set(0,own?0:fusY-R,z0); g.add(m); g.userData.glb=true;
-      if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; }
+      if(own){ g.userData.gear=m.getObjectByName('gear'); g.userData.glbGear=true; const lg=[]; g.userData.gear.traverse(o=>{ if(o.name==='gleg') lg.push(o); }); g.userData.legs=lg; g.userData.gdoor=g.userData.gear.getObjectByName('gdoor'); }
       g.userData.wheels=(T.userData.wheels||[]).map(w=>({n:m.getObjectByName(w.name),r:w.r})).filter(w=>w.n); g.userData.nsteer=m.getObjectByName('nsteer');
       const pr=[], fans=[], blur=[]; m.traverse(o=>{ if(o.name==='prop3d') pr.push(o); else if(o.name==='fan3d') fans.push(o); });
       for(const p of pr){ const d=new THREE.Mesh(new THREE.CircleGeometry(p.userData.r,32),new THREE.MeshBasicMaterial({map:blurTex(),transparent:true,opacity:0,depthWrite:false,side:THREE.DoubleSide}));
@@ -267,6 +267,56 @@ const MODELS = (()=>{
   // propeller blur disc: faint, grows with speed so a turning propeller reads from the tower
   let BLURTEX=null; function blurTex(){ if(BLURTEX) return BLURTEX; const c=document.createElement('canvas'); c.width=c.height=128; const x=c.getContext('2d'), gr=x.createRadialGradient(64,64,6,64,64,64);
     gr.addColorStop(0,'rgba(40,44,48,0.9)'); gr.addColorStop(0.75,'rgba(40,44,48,0.55)'); gr.addColorStop(0.93,'rgba(230,230,230,0.6)'); gr.addColorStop(1,'rgba(40,44,48,0)'); x.fillStyle=gr; x.fillRect(0,0,128,128); BLURTEX=new THREE.CanvasTexture(c); return BLURTEX; }
+  // ---------- retractable gear of the glTF models (Omar 2026-12-08: the gear must not vanish at once) ----------
+  // The model's gear is one mesh. It is cut here into legs, one per wheel set (nose, left and right main, the 747's body
+  // gear), each turning about a hinge at the top of its leg: the nose leg folds forward, main legs fold in toward the
+  // fuselage (Dash 8: forward into the nacelles, 747 body gear: aft). The tower turns them with the pilot screen's gear
+  // value (6 s travel). Leg groups are named 'gleg', userData {ax: hinge axis in the gear's own frame, ang, nose}.
+  function splitGear(type,piv,gearN,wl){ piv.updateMatrixWorld(true);
+    const V=THREE.Vector3, cz=w=>new THREE.Box3().setFromObject(w).getCenter(new V());
+    const st=gearN.getObjectByName('nsteer'), nose=wl.filter(w=>st&&w.parent===st), mains=wl.filter(w=>!nose.includes(w));
+    const legs=[]; if(nose.length) legs.push({nose:true,w:nose,c:nose.map(cz)});
+    // main wheels: per side, sets more than 1.2 m apart across are separate legs
+    for(const sd of [-1,1]){ const ws=mains.map(w=>({w,c:cz(w)})).filter(o=>Math.sign(o.c.x)===sd||(sd>0&&o.c.x===0)).sort((p,q)=>Math.abs(p.c.x)-Math.abs(q.c.x));
+      let cur=null; for(const o of ws){ if(!cur||Math.abs(o.c.x)-Math.abs(cur.c[cur.c.length-1].x)>1.2){ cur={side:sd,w:[],c:[]}; legs.push(cur); } cur.w.push(o.w); cur.c.push(o.c); } }
+    const meshes=[]; if(gearN.isMesh) meshes.push(gearN); gearN.children.forEach(o=>{ if(o.isMesh&&!/^wheel_/.test(o.name)) meshes.push(o); });
+    // a model without wheel nodes (A310) keeps its gear whole: it shows/hides at mid-travel as before
+    if(!legs.length) return;
+    for(const L of legs){ const c=new V(); L.c.forEach(p=>c.add(p)); c.multiplyScalar(1/L.c.length); L.cen=c; L.top=-1e9; L.tri=[]; }
+    const sides=legs.filter(L=>!L.nose), inner=sides.length>2?Math.max(...sides.map(L=>Math.abs(L.cen.x)))*0.5:-1;
+    // cut every gear mesh's triangles to the nearest leg (horizontal distance to its wheels)
+    const a=new V(), b=new V(), cc=new V(), doors=[];
+    for(const m of meshes){ const g=m.geometry, P=g.attributes.position, idx=g.index?g.index.array:null, nt=(idx?idx.length:P.count)/3;
+      m.updateMatrixWorld(true);
+      for(let t=0;t<nt;t++){ const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2;
+        a.fromBufferAttribute(P,i0).applyMatrix4(m.matrixWorld); b.fromBufferAttribute(P,i1).applyMatrix4(m.matrixWorld); cc.fromBufferAttribute(P,i2).applyMatrix4(m.matrixWorld);
+        const x=(a.x+b.x+cc.x)/3, z=(a.z+b.z+cc.z)/3; let best=null, bd=1e9; for(const L of legs){ const d=Math.hypot(x-L.cen.x,z-L.cen.z); if(d<bd){ bd=d; best=L; } }
+        if(bd>2.2){ doors.push([m,i0,i1,i2]); continue; }   /* far from every leg: a gear door on the belly, it stays put and closes */
+        best.tri.push([m,i0,i1,i2]); best.top=Math.max(best.top,a.y,b.y,cc.y); } }
+    const gq=gearN.getWorldQuaternion(new THREE.Quaternion()).invert(), gi=new THREE.Matrix4().copy(gearN.matrixWorld).invert();
+    const mode=type==='DH8D'?'fwd':null;
+    for(const L of legs){ if(!L.tri.length&&!L.w.length) continue;
+      const hingeW=new V(L.cen.x,Math.max(L.top,L.cen.y),L.cen.z), hingeL=hingeW.clone().applyMatrix4(gi);
+      const grp=new THREE.Group(); grp.name='gleg'; grp.position.copy(hingeL); gearN.add(grp); grp.updateMatrixWorld(true);
+      const f=L.nose||mode==='fwd'?'fwd':(Math.abs(L.cen.x)<inner?'aft':'in');
+      const axW=f==='in'?new V(0,0,1):new V(1,0,0), ang=f==='fwd'?Math.PI/2:f==='aft'?-Math.PI/2:-L.side*Math.PI/2;
+      grp.userData={ax:axW.applyQuaternion(gq).normalize().toArray(),ang,nose:!!L.nose};
+      triMeshes(grp,L.tri);
+      for(const w of L.w) grp.attach(w); if(L.nose&&st) grp.attach(st); }
+    if(doors.length){ const d=new THREE.Group(); d.name='gdoor'; gearN.add(d); d.updateMatrixWorld(true); triMeshes(d,doors); }
+    // the original gear meshes are now empty (kept so the node and its material stay where the rest of the code expects them)
+    for(const m of meshes){ const e=new THREE.BufferGeometry(); e.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,0,0,0,0,0,0],3)); e.setAttribute('normal',new THREE.Float32BufferAttribute([0,1,0,0,1,0,0,1,0],3)); e.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,0,0,0,0],2)); m.geometry=e; } }
+  // triangles [mesh,i0,i1,i2] copied into new meshes under grp (in grp's frame), one per source mesh
+  function triMeshes(grp,list){ const V=THREE.Vector3;
+      const byM=new Map(); for(const T of list){ if(!byM.has(T[0])) byM.set(T[0],[]); byM.get(T[0]).push(T); }
+      const toLeg=new THREE.Matrix4().copy(grp.matrixWorld).invert();
+      for(const [m,tris] of byM){ const g=m.geometry, P=g.attributes.position, N=g.attributes.normal, U=g.attributes.uv, M4=new THREE.Matrix4().multiplyMatrices(toLeg,m.matrixWorld), NM=new THREE.Matrix3().getNormalMatrix(M4);
+        const p=[], n=[], u=[], v=new V();
+        for(const T of tris) for(let j=1;j<4;j++){ const i=T[j]; v.fromBufferAttribute(P,i).applyMatrix4(M4); p.push(v.x,v.y,v.z);
+          if(N){ v.fromBufferAttribute(N,i).applyMatrix3(NM).normalize(); n.push(v.x,v.y,v.z); } if(U) u.push(U.getX(i),U.getY(i)); }
+        const ng=new THREE.BufferGeometry(); ng.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+        if(n.length) ng.setAttribute('normal',new THREE.Float32BufferAttribute(n,3)); else ng.computeVertexNormals(); if(u.length) ng.setAttribute('uv',new THREE.Float32BufferAttribute(u,2));
+        grp.add(new THREE.Mesh(ng,m.material)); } }
   // ---------- glTF models of the real types ----------
   // GLB[type] = template group: nose at z=0 pointing -Z, belly (lowest fuselage point) at y=0, centred on x, length = spec L.
   const GLB={};
@@ -288,6 +338,7 @@ const MODELS = (()=>{
         c.multiplyScalar(1/nw.length); const st=new THREE.Object3D(); st.name='nsteer'; par.add(st); par.updateMatrixWorld(true); st.position.copy(par.worldToLocal(c.clone())); st.quaternion.copy(par.getWorldQuaternion(new THREE.Quaternion()).invert()); st.userData.q0=st.quaternion.toArray(); st.updateMatrixWorld(true);   // q0: rest pose; steering is applied on top of it (Omar 2026-12-04: the wheel sat 90° off because it was overwritten)
         for(const w of nw) st.attach(w); } }
     const k=s.L/len; piv.scale.setScalar(k); piv.position.set(-cx*k,-belly*k,-box.min.z*k);
+    if(gearN) splitGear(type,piv,gearN,wl);
     const props3d=ENG3D[type]?cutProps(type,piv,s.L/ENG3D[type].Lr):[];
     root.traverse(o=>{ if(!o.isMesh) return; const old=Array.isArray(o.material)?o.material[0]:o.material;
       if(old.map&&recolor&&old.map.image&&!old.map.__rc){ old.map.__rc=1;   // pixel recolour of the model's own paint (e.g. green -> Boeing blue)
