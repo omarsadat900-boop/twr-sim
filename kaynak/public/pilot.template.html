@@ -537,6 +537,25 @@ function smoothTaxi(pts,a){
     if(rem<ST*1.5||(j>=D.length-2)) break;
     const dh=clamp(norm180(brg(p,T)-h),-ST/RMIN/D2R,ST/RMIN/D2R); h=norm360(h+dh); const v=hv(h); p=[p[0]+v[0]*ST,p[1]+v[1]*ST]; if(it%2) out.push(p.slice()); }
   out.push(D.at(-1)); return out; }
+// pushback track of the main gear (Omar 2026-12-08: the push left/right was jerky). The aircraft is driven backwards like
+// the real thing: it starts straight back along its own axis, the tug turns the nose wheel gradually (steering changes
+// smoothly, never in one jump) and the main gear follows a smooth curve onto the taxilane, aiming LH metres further along
+// the line (pure pursuit). The heading is always the tangent of this track, so the tail swings round with no snap.
+function pushTrack(pts,a){
+  const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i])); const L=cum.at(-1); if(L<4) return pts;
+  const wb=wbase(a), LH=clamp(wb*1.1,8,24), KMAX=1/clamp(wb*0.6,4,16), DK=KMAX/clamp(wb*0.5,4,12), ST=0.25;
+  // the line resampled every 0.5 m, carried on straight past its end so the aim point never stops short of it
+  const E=pts.at(-1); let iq=pts.length-2; while(iq>0&&dist(pts[iq],E)<8) iq--; const ue=hv(brg(pts[iq],E)), he=norm360(brg(pts[iq],E)+180), ext=pts.concat([[E[0]+ue[0]*(LH+30),E[1]+ue[1]*(LH+30)]]), ce=cum.concat([L+LH+30]);
+  const D=[]; for(let s=0,i=1;s<=ce.at(-1);s+=0.5){ while(i<ce.length-1&&ce[i]<s) i++; const A=ext[i-1],B=ext[i],t=clamp((s-ce[i-1])/((ce[i]-ce[i-1])||1),0,1); D.push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]); }
+  let p=pts[0].slice(), h=norm360(a.hdg+180), k=0, j=0, run=0; const out=[p.slice()];
+  for(let it=0;it<40000;it++){
+    let bj=j, bd=1e9; for(let q=j;q<Math.min(D.length,j+80);q++){ const d=dist(p,D[q]); if(d<bd){ bd=d; bj=q; } } j=bj;
+    // done when the main gear is level with the end of the line (measured along the last leg) and the nose is straight on it;
+    // on a very short lane it may roll on up to 1.2 wheelbases to straighten
+    const past=(p[0]-E[0])*ue[0]+(p[1]-E[1])*ue[1]; if(j*0.5>=L-1&&past>=0&&(Math.abs(norm180(h+180-he))<6||past>wb*1.2)||run>L*2+40) break;
+    const T=D[Math.min(D.length-1,j+Math.round(LH*2))], al=norm180(brg(p,T)-h)*D2R, kw=clamp(2*Math.sin(al)/Math.max(LH,dist(p,T)),-KMAX,KMAX);
+    if(run>=3) k+=clamp(kw-k,-DK*ST,DK*ST); h=norm360(h+k*ST/D2R); const v=hv(h); p=[p[0]+v[0]*ST,p[1]+v[1]*ST]; run+=ST; if(it%4===3) out.push(p.slice()); }
+  if(dist(out.at(-1),p)>0.05) out.push(p.slice()); return out; }
 // ---------- runway protection (RWY-01/02) ----------
 const RWP={}; DATA.runways.forEach(r=>RWP[r.id]=RW[r.ends[0]]);
 const RWGATE=55;   // metres from the centreline: entering this strip = entering the runway
@@ -570,7 +589,7 @@ function startPath(a,pts,o){
     // wheelbases, the tug steering the nose) and the heading always follows that track: no sideways sliding
     else if(o.back&&!o.raw){ const q=[pts[0]]; for(let i=1;i<pts.length;i++){ if(dist(q.at(-1),pts[i])>=4||i===pts.length-1) q.push(pts[i]); }
       if(q.length>2&&dist(q.at(-1),q.at(-2))<4) q.splice(q.length-2,1);   // drop the tiny jogs where two lane nodes sit a few metres apart
-      pts=smoothPath(q,clamp(wbase(a)*1.6,12,40),2); } }
+      pts=pushTrack(q,a); } }
   const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i]));
   if(o.mode==='taxi'&&a.kind==='ac') a.taxiLt=true;
   if((o.mode==='taxi'||o.mode==='push')&&typeof posShort==='function') a.from=posShort(a);   // Give Way list: "nereden"
@@ -861,7 +880,7 @@ function straight(a,dt){ const S_=a.si, {R,along,xt}=rwyFrame(a,S_.end), hd=Math
 }
 function alertPilot(msg){ toast(msg,7000); try{ const el=document.getElementById('toast'); el.classList.add('alert'); setTimeout(()=>el.classList.remove('alert'),7000); }catch(e){} }
 function touchdown(a,R){ { const v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1]; a.pos=[R.thr[0]+R.u[0]*s,R.thr[1]+R.u[1]*s]; }   // main wheels on the centreline
-  a.air=false; a.alt=R.elev; a.vs=0; a.tdHold=1.5; a.spdSet=null; a.nav='hdg'; a.mode='rollout'; a.hdg=R.qfu; a.rollEnd=R.end; a.rollS0=-rwyFrame(a,R.end).along; a.status='İndi '+R.end; a.ldg=false; a.ga=false; a.wentAround=false; renderStrips(); renderFMS(); toast(`${a.cs} ${R.end} pistine ${a.tdz||300} m'de indi`); a.tdz=null; }
+  a.air=false; a.alt=R.elev; a.vs=0; a.tdHold=1.5; a.spdSet=null; a.nav='hdg'; a.mode='rollout'; a.rollT=0; a.hdg=R.qfu; a.rollEnd=R.end; a.rollS0=-rwyFrame(a,R.end).along; a.status='İndi '+R.end; a.ldg=false; a.ga=false; a.wentAround=false; renderStrips(); renderFMS(); toast(`${a.cs} ${R.end} pistine ${a.tdz||300} m'de indi`); a.tdz=null; }
 function goAround(a,why){ const R=RW[a.app?a.app.end:a.rwy]; a.nav='hdg'; a.tgt.hdg=R?R.qfu:a.hdg; a.tgt.alt=Math.max(a.alt+1000,ELEV+3000); a.spdSet=null; a.tgt.spd=Math.max(a.ias,a.perf.vapp+25); a.app=null; a.ldg=false; a.tdz=null; a.cir=null; a.si=null;
   a.gearUp=a.perf.gear; a.ga=true; a.wentAround=true; a.climbLd=true; a.status='GO-AROUND'+(why?' ('+why+')':''); renderStrips(); renderFMS(); toast(`GO-AROUND: ${a.cs}${why?' · '+why:''}`); }
 function stepTakeoff(a,dt){
@@ -878,6 +897,7 @@ function stepStopRun(a,dt){ a.ias=Math.max(0,a.ias-a.perf.dec*dt); const v=hv(a.
   if(a.ias<=0){ a.mode='stopped'; a.status='Kalkış iptal edildi, pistte durdu'; renderStrips(); renderFMS(); } }
 const rtoLimit=a=>a.perf.v1??a.perf.vr;   // types without V1: cancel possible until VR
 function stepRollout(a,dt){
+  a.rollT=(a.rollT||0)+dt;   /* reversers: out ~1.2 s after touchdown, stowed at 60 kt (tower draws them) */
   const R=RW[a.rollEnd]; let {along,xt}=rwyFrame(a,a.rollEnd);
   if(a.stopD){ // chosen stopping distance: brake so the aircraft stops that many metres after touchdown
     const sStop=Math.min((a.rollS0||0)+a.stopD,R.len-30), rem=sStop-(-along), v=a.ias*KT;
@@ -1103,6 +1123,8 @@ const faceName=h=>COMPASS[Math.round(norm360(h)/45)%8];
 function openPush(a,li){
   const opts=pushLanes(li).map(x=>{ const pts=pushPts(a,li,x), n=pts.length; const h=n>=2?brg(pts[n-1],pts[n-2]):a.hdg; return {x,pts,h}; })
     .filter(o=>o.pts.length>=3);
+  /* a lane that folds straight back under the aircraft (more than 140° from the push direction) can't be pushed onto: offer the others */
+  const fold=o=>Math.abs(norm180(brg(o.pts[1],o.pts[2])-brg(o.pts[0],o.pts[1])))>140; if(opts.some(o=>!fold(o))) for(let i=opts.length-1;i>=0;i--) if(fold(opts[i])) opts.splice(i,1);
   if(!opts.length){ opts.push({pts:pushPts(a,li),h:a.hdg}); }
   acmKind='push'; $('acmT').textContent='Pushback: '+a.cs;
   $('acmBody').innerHTML='<div class="hint" style="margin:0 0 6px">ATC: "push and start approved, face …". Pushback bitince burun hangi yöne baksın?</div><div style="display:flex;flex-wrap:wrap;gap:6px">'+
@@ -2082,7 +2104,7 @@ function broadcast(force){ const now=Date.now(); if(!force&&now-lastB<50) return
   const msg={t:'state',wx:{inp:WX.inp,cur:WX.cur,hist:WX.hist.slice(-600),active:activeRwy},
     sb:Object.keys(SBOFF), traffic:TR.map(a=>{ let v=[0,0],vz=0; if(a._bp){ const dt=(now-a._bt)/1000; if(dt>0.02){ v=[(a.pos[0]-a._bp[0])/dt,(a.pos[1]-a._bp[1])/dt]; vz=(a.alt-a._ba)/dt; } }
       a._bp=a.pos.slice(); a._ba=a.alt; a._bt=now;
-      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
+      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,rev:a.mode==='rollout'&&(a.rollT||0)>1.2&&a.ias>60&&a.type!=='C172'?1:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
   const wxDue=force||now-lastWxB>=1000; if(wxDue) lastWxB=now; else delete msg.wx;   // the full weather block (600-sample history) only once a second
   try{ bc&&bc.postMessage(msg); }catch(e){}
   if(NET.on) NET.sendState(wxDue?{wx:{inp:WX.inp},wxc:WX.cur,traffic:msg.traffic,sb:msg.sb}:{wxc:WX.cur,traffic:msg.traffic,sb:msg.sb});
