@@ -26,6 +26,10 @@
   #side { order:2; border-right:0; border-left:1px solid var(--line); }
   .awos .aw-card { padding:3px 4px 4px; }
   .awos .aw table { font-size:10.5px; }
+  .awos { container-type:inline-size; }
+  @container (max-width:380px){ .awos.aw table { font-size:10px; } .awos.aw td { padding:1px 2px; height:17px; } .awos.aw .aw-card { padding:2px 2px 3px; }
+    .awos.aw td:nth-child(1){width:40%} .awos.aw td:nth-child(2){width:31%} .awos .met { grid-template-columns:1fr; gap:0; } .awos .met table { margin-top:3px; } }
+  @container (max-width:300px){ .awos.aw table { font-size:9px; } .awos .dials { gap:3px; } .clock { font-size:26px; } }
   .hdr { display:flex; align-items:center; justify-content:space-between; }
   .hdr h1 { margin:0; font-size:17px; letter-spacing:.02em; }
   .hdr .me { color:var(--muted); font-size:13px; }
@@ -102,7 +106,7 @@
   <p class="note" id="rwyHint"></p>
 
   <h2>AWOS / ATIS</h2>
-  <div class="awtools"><button id="awSide" title="Paneli ekranın diğer tarafına al">⇄ Sola / sağa al</button><button id="awOut" title="AWOS'u ayrı pencerede aç (ikinci ekrana sürükleyebilirsin)">⧉ Ayrı pencere</button></div>
+  <div class="awtools"><button id="awSide" title="Paneli ekranın diğer tarafına al">⇄ Sola / sağa al</button><button id="awOut" title="AWOS'u ayrı pencerede aç (ikinci ekrana sürükleyebilirsin)">⧉ Ayrı pencere</button><button id="awMin" title="Paneli küçült, sadece pist görünsün (geri açmak için ekrandaki AWOS tuşu)">⊟ Küçült</button></div>
   <p class="note" id="awPop">AWOS ayrı pencerede açık. Geri almak için o pencereyi kapat.</p>
   <div class="awos aw" id="awBox">
     <div class="clock" id="clock">--:--:-- UTC</div>
@@ -196,11 +200,28 @@ let active=null;
 function headwind(end){ const c=wxNow().cur; return c.spd*Math.cos((c.dir-ENDS[end].qfu)*Math.PI/180); }
 function suggested(){ return headwind('03R')>=0 ? '03' : '21'; }
 let AWWIN=null; const awDoc=()=>AWWIN&&!AWWIN.closed?AWWIN.document:document;
-const _html={}; function setHTML(id,h){ if(_html[id]===h) return; const el=(id==='dials'||id==='met'?awDoc():document).getElementById(id); if(!el) return; _html[id]=h; el.innerHTML=h; }   // skip unchanged rebuilds (each one re-lays out the side panel)
+const _html={}; function setHTML(id,h){ if(_html[id]===h) return; const el=(id==='dials'||id==='met'||id==='mon'?awDoc():document).getElementById(id); if(!el) return; _html[id]=h; el.innerHTML=h; }   // skip unchanged rebuilds (each one re-lays out the side panel)
+/* separate-window AWOS: landscape monitor layout (03L dial+tables | met column | 21R dial+tables), fills the window */
+function monHTML(ends,w){
+  const I=w.inp, D=WXM.derived(I,DATA.elev_ft), pad3=WXM.pad3;
+  const r3=(a,b,c,cls)=>`<tr${cls?` class="${cls}"`:''}><td>${a}</td><td>${b}</td><td>${c}</td></tr>`;
+  const sp=v=>v==null?'---':String(v).padStart(3,'0'), dg=v=>v==null?'---°':pad3((Math.round(v/10)*10)%360||360)+'°';
+  const side=(e,mirror)=>{ const s2=WXM.stats(w.hist,120)||{}, s10=WXM.stats(w.hist,600)||{}, f=WXM.qfe(I.QNH,ENDS[e].elev_ft);
+    const wt=`<table class="mw">${r3("2' MIN",sp(s2.min),dg(s2.dMin))}${r3("2' AVE",sp(s2.ave),dg(s2.dAve))}${r3("2' MAX",sp(s2.max),dg(s2.dMax))}${r3("10' MIN",sp(s10.min),dg(s10.dMin))}${r3("10' AVE",sp(s10.ave),dg(s10.dAve))}${r3("10' MAX",sp(s10.max),dg(s10.dMax))}</table>`;
+    const qt=`<table class="mq">${r3('QFE',f.toFixed(1),'hPa')}${r3('QFE',WXM.inHg(f).toFixed(2),'inHg')}</table>`;
+    return `<section class="ms"><div class="md"><b class="mrn">${e}</b>${AWOS.dial(ENDS[e].qfu,I,w.cur)}</div><div class="ml">${mirror?qt+wt:wt+qt}</div></section>`; };
+  const rv=String(I.rvr||'').split(/[\/\s]+/).filter(Boolean); while(rv.length&&rv.length<3) rv.push(rv[rv.length-1]);
+  const abc=rv.length?`<td colspan="2" class="abc">${rv.slice(0,3).map((v,i)=>`<span><i>${'ABC'[i]}</i>${v}</span>`).join('')}</td>`:'<td colspan="2"></td>';
+  const mid=`<section class="mc"><div class="mclk" id="clock">${AWOS.clock()}</div><table class="mm">
+    ${r3('T',(+I.T).toFixed(1),'°C')}${r3('Td',D.Td.toFixed(1),'°C')}${r3('RH',(+I.RH).toFixed(1),'%')}${r3('QNH',(+I.QNH).toFixed(2),'hPa')}${r3('QNH',D.inHgQNH.toFixed(2),'inHg')}${r3('QFF',D.qff.toFixed(1),'hPa')}${r3('Synop QFE',D.qfe.toFixed(1),'hPa')}
+    ${r3('Tmax',(+I.Tmax).toFixed(1),'°C','r')}${r3('Tmin',(+I.Tmin).toFixed(1),'°C','b')}${r3('Rwy T',(+I.rwyT).toFixed(1),'°C','y')}${r3('VIS',I.vis,'m')}${r3('CBase',I.cbase,'')}<tr><td>RVR</td>${abc}</tr>${r3('WX',WXM.presentWx(I),'')}</table></section>`;
+  return side(ends[0],false)+mid+side(ends[1],true);
+}
 function renderAWOS(){
   const dir=active.slice(0,2), ends=[dir+'L',dir+'R'], w=wxNow();
-  setHTML('dials',ends.map(e=>AWOS.card(e,ENDS[e].qfu,ENDS[e].elev_ft,w)).join(''));
-  const [ml,mr]=AWOS.met(w,DATA.elev_ft); setHTML('met',ml+mr);
+  if(AWWIN&&!AWWIN.closed) setHTML('mon',monHTML(ends,w));
+  else { setHTML('dials',ends.map(e=>AWOS.card(e,ENDS[e].qfu,ENDS[e].elev_ft,w)).join(''));
+    const [ml,mr]=AWOS.met(w,DATA.elev_ft); setHTML('met',ml+mr); }
   document.querySelectorAll('#rwys button').forEach(b=>b.classList.toggle('on',b.dataset.r===active));
   const c=w.cur, hw=headwind(active), xw=Math.abs(c.spd*Math.sin((c.dir-ENDS[active].qfu)*Math.PI/180));
   document.getElementById('rwyHint').textContent=`Rüzgâra göre öneri: ${suggested()} yönü (karar senin). RWY ${active}: karşı rüzgâr ${fmt(hw,0)} kt, yan rüzgâr ${fmt(xw,0)} kt.`;
@@ -231,12 +252,36 @@ const awSave=()=>{ try{ localStorage.setItem('twrsim.awos',JSON.stringify(AWL));
 function awBack(){ AWWIN=null; for(const k in _html) delete _html[k]; document.getElementById('awBox').style.display=''; document.getElementById('awPop').style.display=''; renderAWOS(); }
 document.getElementById('awOut').onclick=()=>{
   if(AWWIN&&!AWWIN.closed){ AWWIN.focus(); return; }
-  const w=window.open('','twrAwos','width=560,height=820'); if(!w){ alert('Tarayıcı açılır pencereyi engelledi. Adres çubuğundan bu siteye açılır pencere izni ver.'); return; }
+  const w=window.open('','twrAwos','width=1280,height=720'); if(!w){ alert('Tarayıcı açılır pencereyi engelledi. Adres çubuğundan bu siteye açılır pencere izni ver.'); return; }
   const css=[...document.querySelectorAll('style')].map(x=>x.textContent).join('\n');
   w.document.open(); w.document.write(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>LTAC AWOS</title><style>${css}
-    html,body{height:auto;overflow:auto} body{background:var(--side);margin:0;padding:10px}
-    .awos .aw-dial{max-width:none} .clock{font-size:clamp(28px,6vw,64px)} .awos .aw table,.aw table{font-size:clamp(10.5px,2.1vw,20px)} .aw td{height:auto}</style></head>
-    <body><div class="awos aw"><div class="clock" id="clock">--:--:-- UTC</div><div class="dials" id="dials"></div><div class="met" id="met"></div></div></body></html>`); w.document.close();
+    html,body{height:100%;margin:0;padding:0;overflow:hidden;background:#dcdedb}
+    #mon{box-sizing:border-box;height:100vh;width:100vw;display:grid;grid-template-columns:1fr .9fr 1fr;gap:.6vmin;padding:.6vmin;--fs:min(1.55vw,2.5vh);font-size:var(--fs);color:#111}
+    #mon *{box-sizing:border-box}
+    #mon section{min-height:0;min-width:0}
+    #mon .ms{display:grid;grid-template-rows:56fr 44fr;gap:.6vmin}
+    #mon .md{position:relative;background:#eceeeb;border:1px solid #b9bcb6;min-height:0;display:flex;align-items:center;justify-content:center}
+    #mon .md svg.aw-dial{max-width:none;width:100%;height:100%}
+    #mon .mrn{position:absolute;left:.5em;top:.2em;font-size:2em;line-height:1}
+    #mon .ml{display:grid;grid-template-columns:1.2fr 1fr;gap:.6vmin;min-height:0}
+    #mon .ms:last-child .ml{grid-template-columns:1fr 1.2fr}
+    #mon table{width:100%;border-collapse:separate;border-spacing:0 .35vmin;table-layout:fixed;margin:0;font-size:1em}
+    #mon table.mw,#mon table.mm{height:100%}
+    #mon table.mq{height:calc(100% / 3)}
+    #mon td{background:#f4f5f3;border:1px solid #c3c6c0;border-width:1px 0;padding:0 .4em;white-space:nowrap;overflow:hidden;height:auto}
+    #mon td:first-child{border-left-width:1px} #mon td:last-child{border-right-width:1px}
+    #mon td:nth-child(1){width:38%} #mon td:nth-child(2){width:36%;text-align:center;font-weight:700;font-size:1.15em} #mon td:nth-child(3){text-align:right;color:#333;font-size:.85em}
+    #mon table.mw td:nth-child(1){width:40%} #mon table.mw td:nth-child(2){width:28%}
+    #mon tr.r td{border:2px solid #d22;border-width:2px 0} #mon tr.b td{border:2px solid #2357c9;border-width:2px 0} #mon tr.y td{border:2px solid #e3b300;border-width:2px 0}
+    #mon tr.r td:first-child,#mon tr.b td:first-child,#mon tr.y td:first-child{border-left-width:2px} #mon tr.r td:last-child,#mon tr.b td:last-child,#mon tr.y td:last-child{border-right-width:2px}
+    #mon tr.r td+td,#mon tr.b td+td,#mon tr.y td+td{border-left-width:2px}
+    #mon td.abc{padding:0;font-size:1em;font-weight:700} #mon td.abc span{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:33.3%;line-height:1.05}
+    #mon td.abc i{font-style:normal;font-weight:600;font-size:.7em;color:#444}
+    #mon .mc{display:grid;grid-template-rows:auto 1fr;gap:.35vmin;min-height:0}
+    #mon .mclk{text-align:center;font:700 1.9em/1.25 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f4f5f3;border:1px solid #c3c6c0;font-variant-numeric:tabular-nums}
+    #mon table.mq td:nth-child(1){width:27%} #mon table.mq td:nth-child(2){width:45%}
+    @media (max-aspect-ratio:1/1){html,body{overflow:auto;height:auto} #mon{height:auto;grid-template-columns:1fr;grid-template-rows:none;--fs:min(3vw,2.4vh)} #mon .ms{grid-template-rows:none;grid-template-columns:1fr 1.2fr} #mon .md{aspect-ratio:1} #mon .ml{grid-template-columns:1fr;grid-template-rows:6fr 2fr} #mon .ms:last-child .ml{grid-template-columns:1fr;grid-template-rows:2fr 6fr} #mon table.mq{height:100%} #mon .mc{grid-template-rows:auto} #mon table.mm tr{height:2.1em}}</style></head>
+    <body><div id="mon"></div></body></html>`); w.document.close();
   AWWIN=w; for(const k in _html) delete _html[k]; document.getElementById('awBox').style.display='none'; document.getElementById('awPop').style.display='block'; renderAWOS();
   w.addEventListener('beforeunload',()=>setTimeout(awBack,0)); };
 addEventListener('beforeunload',()=>{ try{ if(AWWIN&&!AWWIN.closed) AWWIN.close(); }catch(e){} });
@@ -262,6 +307,7 @@ tel.addEventListener('click',()=>{ if(!NET.server) tel.classList.toggle('on'); }
 NET.start({role:'atc', ui:{fstate, ptt, tel, who:document.getElementById('whoList'), count:document.getElementById('nWho')},
   onState:(st,from)=>{ if(st&&st.wx) applyRemote(st.wx); if(st&&st.sb) window.__sb=st.sb; if(st&&st.wxc) remoteCur(st.wxc); window.__traffic=window.__traffic||{}; if(st&&st.traffic){ if(Array.isArray(st.traffic)) window.__traffic[from||'p']=st.traffic; else Object.assign(window.__traffic,st.traffic); } }, toast:m=>{ const h=document.getElementById('help'); h.textContent=m; h.style.color='#ffb4b4'; setTimeout(()=>{ h.style.color=''; },4000); } });
 
+document.getElementById('awMin').onclick=()=>document.getElementById('toggle').click();
 document.getElementById('toggle').onclick=()=>{ const s=document.getElementById('side'); s.classList.toggle('hide');
   document.getElementById('toggle').textContent=togLbl(); dispatchEvent(new Event('resize')); };
 
@@ -1344,7 +1390,7 @@ function tugFrame(o,a,SP,now,dt){
 // ---------- weather effects seen from the tower (rain, snow, storm, visibility) ----------
 const fx=document.getElementById('fx'), fc=fx.getContext('2d');
 const skyU=sky.material.uniforms, SKY0=new THREE.Color('#5d86b8'), HAZE0=HAZE.clone();
-const SKY_RAIN=new THREE.Color('#79838c'), SKY_TS=new THREE.Color('#3b4249'), HAZE_RAIN=new THREE.Color('#9aa3aa'), HAZE_TS=new THREE.Color('#6d757c');
+const SKY_RAIN=new THREE.Color('#79838c'), SKY_TS=new THREE.Color('#3b4249'), HAZE_RAIN=new THREE.Color('#9aa3aa'), HAZE_TS=new THREE.Color('#6d757c'), HAZE_HP=new THREE.Color('#cfccc0'), SKY_HP=new THREE.Color('#9fb0bf');
 let NIGHT_ON=false, lastNight=false;
 let drops=[], flash=0, nextFlash=performance.now()+8000, bolt=null;
 function fxSize(){ fx.width=stage.clientWidth; fx.height=stage.clientHeight; }
@@ -1360,8 +1406,11 @@ function weatherFrame(dt,now){
   if(NIGHT_ON!==lastNight){ lastNight=NIGHT_ON; for(const m of NIGHT_MATS){ if(!m.userData.day) m.userData.day='#'+m.color.getHexString(); m.color.set(m.userData.day); if(NIGHT_ON) m.color.multiplyScalar(0.27); }
     for(const m of NIGHT_EMIT){ m.emissive.set(NIGHT_ON?'#e0b070':'#000000'); m.emissiveIntensity=m.userData.emI||0.9; } if(HEMI) HEMI.intensity=NIGHT_ON?0.2:0.75; if(SUN) SUN.intensity=NIGHT_ON?0.05:0.55; }
   nightFrame(NIGHT_ON,active||'03R');
-  const vis=Math.max(200,+I.vis||9999), far=vis>=9999?60000:Math.max(400,vis*1.6);
-  scene.fog.far=far; scene.fog.near=Math.min(8000,far*0.2);
+  /* QNH haze: high pressure = sinking, stable air under an inversion that traps dust and moisture -> milky haze; low pressure (no rain) = clean, crisp air */
+  const hzk=wet||NIGHT_ON?0:Math.max(0,Math.min(1,((+I.QNH||1013)-1012)/20));
+  if(hzk>0){ hz.lerp(HAZE_HP,hzk*0.85); sk.lerp(SKY_HP,hzk*0.7); skyU.top.value.copy(sk); HAZE.copy(hz); scene.fog.color.copy(hz); }
+  const vis=Math.max(200,+I.vis||9999), lowP=(!wet&&(+I.QNH||1013)<1006)?1.25:1, far=Math.min(vis>=9999?60000*lowP:Math.max(400,vis*1.6), 60000*lowP-(60000-14000)*hzk);
+  scene.fog.far=far; scene.fog.near=Math.min(8000,far*0.2*(1-hzk*0.6));
   fc.clearRect(0,0,W,H);
   if(wet){ fc.fillStyle=`rgba(25,30,36,${0.10*k+dark*0.18})`; fc.fillRect(0,0,W,H); }
   // particles
