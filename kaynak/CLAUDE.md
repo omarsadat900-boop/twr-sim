@@ -71,3 +71,8 @@ detay sayfaları ECC ile hizalandı). Sadece referans için; yollar eski ortama 
 - Gerçek tip modelleri: `public/models3d/*.glb` (amvlab, CC BY 4.0, CREDITS.md). Kule `GLB_FILES` ile yükler,
   `MODELS.useGLB` boyu tip L'ye ölçekler, gövde altını iniş takımının üstüne oturtur; el yapımı gövde gizlenir,
   iniş takımı ve ışık noktaları kalır. Dosya yüklenemezse eski model kullanılır. GLTFLoader (r128) derlemede `/*__GLTF__*/` yerine gömülür.
+
+## Güncelleme 2026-12-08 (park çizgileri öne alındı)
+- Kulede uçaklar 2× çiziliyor; park eden uçağın kuyruğu taksi hattına taşıyordu. `tools/stand_fwd.py` her park yerinin durma noktasını
+  burun yönünde apron kenarına / binaya / köprü rotundasına / öndeki taksi yoluna kadar olan boşluğa göre öne aldı (79 park yeri) ve
+  giriş çizgisini uzattı. `stands[].ext` = durma çizgisinin önündeki boyalı devam çizgisinin uzunluğu (kule). Betiği ikinci kez çalıştırma.
