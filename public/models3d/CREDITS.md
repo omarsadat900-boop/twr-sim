@@ -8,7 +8,8 @@ iniş takımı ve boya olduğu gibi kullanıldı. Dönüştürme araçları: `ka
 |---|---|---|---|
 | B738.glb | Boeing 737-800 | 737NG (David Culp, Syd Adams, Innis Cunningham) | Turkish Airlines TC-JGE |
 | A320.glb | Airbus A320 | A320-family | Airbus house |
-| B744.glb | Boeing 747-400 | 747-400 | Boeing house |
+| B744.glb | Boeing 747-400 (747-8i modeli, 747-400 boyuna ölçekli) | 747-8i | beyaz |
+| A350.glb | Airbus A350-900 | A350XWB | beyaz |
 | B763.glb | Boeing 767-300 | 767-300 | Delta |
 | A310.glb | Airbus A310-300 | A310 | Air Transat |
 | DH8D.glb | Dash 8 Q400 | Q400 | Bombardier house |
@@ -16,8 +17,8 @@ iniş takımı ve boya olduğu gibi kullanıldı. Dönüştürme araçları: `ka
 | C172.glb | Cessna 172 | c172p | varsayılan |
 | BE40.glb | BE40 yerine Citation Bravo (benzer iş jeti) | Citation-Bravo | varsayılan |
 
-`A350.glb`: amvlab 3d Aircraft Models (https://github.com/amvlab/aircraft-models), CC BY 4.0, logosuz sürüm
-(lisans metni `LICENSE-CC-BY-4.0.txt`). Dosya değiştirilmedi; tarayıcıda ölçeklenip döndürülüyor.
+2026-12-08'e kadar `A350.glb` amvlab 3d Aircraft Models'tan (https://github.com/amvlab/aircraft-models, CC BY 4.0) geliyordu;
+iniş takımı kaba olduğu için FlightGear A350XWB ile değiştirildi (lisans metni `LICENSE-CC-BY-4.0.txt` geçmiş için duruyor).
 
 
 ## Vehicles

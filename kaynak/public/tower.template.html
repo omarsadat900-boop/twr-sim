@@ -1098,7 +1098,7 @@ const objs=new Map(); window.__objs=objs;
 // real-type 3D models (glTF), loaded on demand the first time a type appears. Until the file arrives (or if it can't load)
 // the hand-built model is used. Sources and licences: public/models3d/CREDITS.md
 const GLB_FILES={ B738:['B738.glb','-x'], A320:['A320.glb','-x'], B744:['B744.glb','-x'], A310:['A310.glb','-x'], B763:['B763.glb','-x'],
-  DH8D:['DH8D.glb','-x'], GLF5:['GLF5.glb','-x'], GLF4:['GLF5.glb','-x'], C172:['C172.glb','-x'], BE40:['BE40.glb','-x'], A359:['A350.glb','+x'] }, GLB_REQ={};
+  DH8D:['DH8D.glb','-x'], GLF5:['GLF5.glb','-x'], GLF4:['GLF5.glb','-x'], C172:['C172.glb','-x'], BE40:['BE40.glb','-x'], A359:['A350.glb','-x'] }, GLB_REQ={};
 const VGLB_FILES={ 'Follow-me':['followme.glb','-x'], 'Passenger bus':['bus.glb','+z'] };
 const GLB_LDR=THREE.GLTFLoader?new THREE.GLTFLoader():null;
 function needVehGLB(type){ const f=VGLB_FILES[type]; if(!f||!GLB_LDR||GLB_REQ['v:'+type]) return; GLB_REQ['v:'+type]=1;

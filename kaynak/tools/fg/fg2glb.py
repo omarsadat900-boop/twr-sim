@@ -5,7 +5,7 @@ import numpy as np
 sys.path.insert(0,os.path.dirname(__file__))
 import ac2glb as A
 SKIP=re.compile(r'(flight.?deck|interior|cockpit|instrument|panel|light|pushback|marker|tutorial|effect|shadow|sound|pilot|crew|cabin|jetway|wiper|refuel|tanker|ground.?equip|chocks|cone|vc|3d.?cockpit|yoke|seat|dual|glass|reflect)',re.I)
-WHEEL=re.compile(r'(tyre|tire|wheel|^rim|rim$|ngrim|hub)',re.I)
+WHEEL=re.compile(r'(tyre|tire|wheel|^rim|rim$|ngrim|hub|^[wb]lg\.[lr][rf]$)',re.I)   # 747-8: wlg.lf .. blg.rr are the main gear axles
 C=np.array([[1,0,0],[0,0,-1],[0,1,0]],float)   # AC(x,y,z) -> FG(x,-z,y)
 def rot(h,p,r):
     h,p,r=[math.radians(v) for v in (h,p,r)]
