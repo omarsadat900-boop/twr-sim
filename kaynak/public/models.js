@@ -546,7 +546,14 @@ const MODELS = (()=>{
   // beacon glow: additive sprite with a fixed on-screen size, so the flash reads from the tower at any zoom
   let GLOWTEX=null; function glowTex(){ if(GLOWTEX) return GLOWTEX; const c=document.createElement('canvas'); c.width=c.height=64; const x=c.getContext('2d'), gr=x.createRadialGradient(32,32,0,32,32,32);
     gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(0.25,'rgba(255,255,255,0.85)'); gr.addColorStop(1,'rgba(255,255,255,0)'); x.fillStyle=gr; x.fillRect(0,0,64,64); GLOWTEX=new THREE.CanvasTexture(c); return GLOWTEX; }
-  function glow(c){ const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex(),color:c,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false,sizeAttenuation:false})); s.renderOrder=10; s.scale.set(0.016,0.016,1); s.visible=false; return s; }
+  // lamp glows sit on (or inside) the geometry of the lamp they belong to: a sprite or point that cuts through a mesh gets a ragged,
+  // flickering edge where the two depths are almost equal (worst on Apple GPUs). Draw it as if it stood b metres nearer the camera:
+  // same place and size on screen, but clear of its own lamp, and still hidden by anything really in front of it.
+  function nearBias(mat,b){ const B=(+b).toFixed(3), mv='mvPosition.xyz*=max(0.05,1.0-'+B+'/max(1e-3,length(mvPosition.xyz)));';
+    mat.onBeforeCompile=sh=>{ if(mat.isSpriteMaterial) sh.vertexShader=sh.vertexShader.replace('vec4 mvPosition = modelViewMatrix * vec4( 0.0, 0.0, 0.0, 1.0 );','vec4 mvPosition = modelViewMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ); '+mv);
+      else sh.vertexShader=sh.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n'+mv+' gl_Position = projectionMatrix * mvPosition;'); };
+    mat.customProgramCacheKey=()=>'nb'+B; return mat; }
+  function glow(c){ const s=new THREE.Sprite(nearBias(new THREE.SpriteMaterial({map:glowTex(),color:c,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,sizeAttenuation:false}),3)); s.renderOrder=10; s.scale.set(0.016,0.016,1); s.visible=false; return s; }
   function lightBar(g,y,z,w,colors,fl,rate){ colors.forEach((c,i)=>{ const on=M(c,true), off=M(new THREE.Color(c).multiplyScalar(0.18).getStyle(),true);
       const m=box(w/colors.length*0.9,0.3,0.4,on); m.position.set(-w/2+(i+0.5)*w/colors.length,y,z); g.add(m);
       const sp=glow(c); sp.position.copy(m.position); sp.position.y+=0.2; g.add(sp); fl.push({m,on,off,sp,ph:i%2?0.5:0,rate:rate||2.2}); }); }
@@ -681,8 +688,12 @@ const MODELS = (()=>{
   function vehicle(type){ const f=V[VTYPE[type]]||V.follow, g=f(); const T=VGLB[type]; if(!T) return g;
     // keep only the beacons (and their glow) of the hand-made vehicle, lifted to the roof of the real model
     const keep=new Set(); for(const fl of g.userData.flashers||[]){ keep.add(fl.m); if(fl.sp) keep.add(fl.sp); }
-    const top=Math.max(...[...keep].map(o=>o.position.y)); const dy=T.userData.h+0.15-top+0.2;
-    for(const c of [...g.children]) if(!keep.has(c)) g.remove(c); else { c.position.y+=dy; c.position.z*=0.6; }
+    // sit the beacon bar on the real roof under it (a ray straight down), not on top of the model's bounding box
+    const bars=[...keep].filter(o=>o.isMesh), bot=Math.min(...bars.map(o=>o.position.y-0.15)), zc=bars.reduce((t,o)=>t+o.position.z,0)/Math.max(1,bars.length)*0.6;
+    if(T.userData.roof==null||T.userData.roofZ!==zc){ T.updateMatrixWorld(true); const rc=new THREE.Raycaster(new THREE.Vector3(0,T.userData.h+5,zc),new THREE.Vector3(0,-1,0)), hit=rc.intersectObject(T,true)[0];
+      T.userData.roof=hit?hit.point.y:T.userData.h; T.userData.roofZ=zc; }
+    const dy=T.userData.roof+0.02-bot-0.06;   /* bar made slimmer (0.18 m) like a real roof light bar */
+    for(const c of [...g.children]) if(!keep.has(c)) g.remove(c); else { c.position.y+=dy; c.position.z*=0.6; if(c.isMesh) c.scale.y=0.6; else c.position.y-=0.12; }
     g.add(T.clone()); return g; }
   // flasher animation: call every frame with time in seconds
   function animate(g,t,state){
@@ -696,7 +707,7 @@ const MODELS = (()=>{
     if(u.fans&&u.fans.length) u.fans.forEach(f=>f.rotation.z+=run*8*dt);
     if(u.blur) u.blur.forEach(b=>{ b.visible=u.spool>0.15; b.material.opacity=0.28*u.spool; });
   }
-  return { _GLB:GLB, aircraft, vehicle, tug, animate, useGLB, useVehGLB, hasVehGLB:t=>!!VGLB[t], hasGLB:t=>!!GLB[t], SPEC:S, VTYPE };
+  return { _GLB:GLB, nearBias, aircraft, vehicle, tug, animate, useGLB, useVehGLB, hasVehGLB:t=>!!VGLB[t], hasGLB:t=>!!GLB[t], SPEC:S, VTYPE };
 })();
 // ---------- fire effect for a crash (GND-05) ----------
 MODELS.fire=function(size){ const g=new THREE.Group(), k=size||1, parts=[];

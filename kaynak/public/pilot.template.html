@@ -456,7 +456,7 @@ for(const k in TYPES){ TYPES[k].span=DIM[k][0]; TYPES[k].len=DIM[k][1]; TYPES[k]
 const VEHDIM={'Fire truck':[3,12],'Police':[1.9,4.6],'Ambulance':[2,6.5],'Follow-me':[1.9,5.2],'Passenger bus':[3,13.8],'Catering truck':[2.5,9]};
 const span=a=>a.kind==='veh'?(VEHDIM[a.type]||[2.5,6])[0]:a.perf.span, len=a=>a.kind==='veh'?(VEHDIM[a.type]||[2.5,6])[1]:a.perf.len;
 // nose-wheel geometry: the nose wheel runs exactly on the yellow line, the main gear trails behind it
-const noseOff=a=>a.perf.len/2-a.perf.ng, wbase=a=>a.perf.mg-a.perf.ng;
+const noseOff=a=>a.perf.len/2-a.perf.ng, wbase=a=>a.perf.mg-a.perf.ng, GSC=2;   /* GSC: the tower draws traffic 2x life size (TRAFFIC_SCALE) */
 function nosePt(a){ const f=hv(a.hdg), d=noseOff(a); return [a.pos[0]+f[0]*d,a.pos[1]+f[1]*d]; }
 function mainPt(a){ const f=hv(a.hdg), d=a.perf.mg-a.perf.len/2; return [a.pos[0]-f[0]*d,a.pos[1]-f[1]*d]; }
 function fromNose(t,N,h){ const T=TYPES[t]||t, f=hv(h), d=T.len/2-T.ng; return [N[0]-f[0]*d,N[1]-f[1]*d]; }
@@ -530,15 +530,18 @@ function smoothPath(pts,r,stepDeg){
 function smoothTaxi(pts,a){
   const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i])); const L=cum.at(-1); if(L<4) return pts;
   const D=[]; for(let s=0,i=1;s<=L;s+=1){ while(i<cum.length-1&&cum[i]<s) i++; const A=pts[i-1],B=pts[i],t=clamp((s-cum[i-1])/((cum[i]-cum[i-1])||1),0,1); D.push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]); }
-  D.push(pts.at(-1).slice()); const wb=wbase(a), LH=clamp(wb*1.6,10,22), RMIN=clamp(wb*1.3,6,18), ST=1;
+  D.push(pts.at(-1).slice()); const wb=wbase(a)*GSC, LH=clamp(wb*0.6,10,26), RMIN=clamp(wb*0.55,8,22), DK=(1/RMIN)/clamp(wb*0.22,3,9), ST=1;
   // pure pursuit: the nose wheel steers at a point LH metres further along the painted line, never tighter than RMIN;
-  // it rounds corners and irons out short zig-zags (a lane node beside a lead-in) the way a pilot would taxi
-  let p=D[0].slice(), j=0, h=brg(D[0],D[Math.min(D.length-1,Math.round(LH/2))]); const out=[p.slice()];
+  // it rounds corners and irons out short zig-zags (a lane node beside a lead-in) the way a pilot would taxi.
+  // Sizes are those of the aircraft as drawn (GSC x life size), and the steering (curvature) builds up and eases off
+  // gradually like a tiller, never in one jump (Omar 2026-12-08: turns looked unreal)
+  const h0=brg(D[0],D[Math.min(D.length-1,Math.round(LH/2))]); let p=D[0].slice(), j=0, k=0, h=Math.abs(norm180(a.hdg-h0))<60?a.hdg:h0; const out=[p.slice()];
   for(let it=0;it<20000;it++){
     let bj=j, bd=1e9; for(let k=j;k<Math.min(D.length,j+40);k++){ const d=dist(p,D[k]); if(d<bd){ bd=d; bj=k; } } j=bj;
     const T=D[Math.min(D.length-1,j+Math.round(LH))], rem=dist(p,D.at(-1));
     if(rem<ST*1.5||(j>=D.length-2)) break;
-    const dh=clamp(norm180(brg(p,T)-h),-ST/RMIN/D2R,ST/RMIN/D2R); h=norm360(h+dh); const v=hv(h); p=[p[0]+v[0]*ST,p[1]+v[1]*ST]; if(it%2) out.push(p.slice()); }
+    const al=norm180(brg(p,T)-h)*D2R, kw=clamp(2*Math.sin(al)/Math.max(LH*0.5,dist(p,T)),-1/RMIN,1/RMIN); k=it===0?kw:k+clamp(kw-k,-DK*ST,DK*ST);   /* already steering when it starts (e.g. at the end of a turn on the spot) */
+    h=norm360(h+k*ST/D2R); const v=hv(h); p=[p[0]+v[0]*ST,p[1]+v[1]*ST]; if(it%2) out.push(p.slice()); }
   out.push(D.at(-1)); return out; }
 // pushback track of the main gear (Omar 2026-12-08: the push left/right was jerky). The aircraft is driven backwards like
 // the real thing: it starts straight back along its own axis, the tug turns the nose wheel gradually (steering changes
@@ -597,16 +600,26 @@ function startPath(a,pts,o){
   if(o.mode==='taxi'&&a.kind==='ac') a.taxiLt=true;
   if((o.mode==='taxi'||o.mode==='push')&&typeof posShort==='function') a.from=posShort(a);   // Give Way list: "nereden"
   a.path={pts,cum,s:0,spd:o.spd,adj,back:!!o.back,onEnd:o.onEnd,arg:o.arg,o}; a.prevTaxiStatus=o.status; a.hs=null;
+  if(a.kind==='ac'&&!o.back){ a.path.vp=curveSpeeds(pts,cum,wbase(a)*GSC); a.path.vi=0; }
   if(!o.noGates) a.path.gates=rwyGates(a.path);   // aircraft and vehicles hold short of every runway they enter until cleared (Cross Runway)
   a.mode=o.mode; a.status=o.status||a.status;
 }
+// taxi speed limit (kt) at every point of a path: on a curve the aircraft as the tower draws it (GSC x life size, moving
+// SIMK x sim speed) yaws no faster than ~12°/s, like a real one turning at 8-10 kt; it brakes for the curve ahead in time
+function curveSpeeds(pts,cum,wb){ const n=pts.length, v=new Array(n).fill(99), YAW=12/2*D2R, DEC=0.8;   /* /2: SIMK */
+  for(let i=0;i<n;i++){ let i0=i, i1=i; while(i0>0&&cum[i]-cum[i0]<3) i0--; while(i1<n-1&&cum[i1]-cum[i]<3) i1++;
+    const im=Math.max(i0,Math.min(i1,i)), a0=im>i0?brg(pts[i0],pts[im]):null, a1=i1>im?brg(pts[im],pts[i1]):null, ds=cum[i1]-cum[i0];
+    if(a0==null||a1==null||ds<1) continue; const kk=Math.abs(norm180(a1-a0))*D2R/(ds/2); if(kk>1e-3) v[i]=Math.max(3,YAW/Math.min(kk,1/wb)/KT); }   /* the airframe (main gear trailing a wheelbase behind) yaws at most v/wheelbase */
+  for(let i=n-2;i>=0;i--){ const ds=cum[i+1]-cum[i]; v[i]=Math.min(v[i],Math.sqrt(Math.pow(v[i+1]*KT,2)+2*DEC*ds)/KT); }
+  return v; }
 function pathPos(P,s){ let i=1; while(i<P.cum.length-1&&P.cum[i]<s) i++; const a=P.pts[i-1],b=P.pts[i],L=P.cum[i]-P.cum[i-1]||1,t=clamp((s-P.cum[i-1])/L,0,1); return [[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],brg(a,b)]; }
 function stepPath(a,dt){
   const P=a.path, rem=P.cum[P.cum.length-1]-P.s;
   // look ahead for turns to slow down
   const [,h1]=pathPos(P,Math.min(P.s+1,P.cum.at(-1))), [,h2]=pathPos(P,Math.min(P.s+(a.kind==='veh'?Math.max(60,a.ias*KT*6):60),P.cum.at(-1)));
   const turn=Math.abs(norm180(h2-h1));
-  let tgt=P.spd; if(turn>35) tgt=Math.min(tgt,P.back?P.spd:10);
+  let tgt=P.spd; if(P.vp){ while(P.vi<P.cum.length-2&&P.cum[P.vi+1]<=P.s) P.vi++; tgt=Math.min(tgt,P.vp[P.vi]); }
+  else if(turn>35) tgt=Math.min(tgt,P.back?P.spd:10);
   if(a.kind==='veh'){ const [,hNow]=pathPos(P,Math.min(P.s+8,P.cum.at(-1))); if(!P.back&&Math.abs(norm180(hNow-a.hdg))>50) tgt=Math.min(tgt,1.5); } if(!(a.tkAfterLu&&P.onEnd==='lined')) tgt=Math.min(tgt,Math.sqrt(2*1.2*Math.max(0,rem))/KT+1);
   const G=groundLimit(a,P); if(G!=null) tgt=Math.min(tgt,G);
   if(a.blocked) tgt=0;
@@ -643,7 +656,7 @@ function wheelStep(a,P,dt,s0){
       // aim: a fixed point on the line one wheelbase + 15 m ahead, chosen once when the turn starts (a moving aim made it wiggle); the airframe turns until it heads that way
       if(!P.pivT){ const e=P.cum.at(-1); let k=P.pts.length-1; for(let i=0;i<P.pts.length;i++) if(P.cum[i]>=Math.min(e,s0+wb+15)){ k=i; break; } P.pivK=k; P.pivT=P.pts[k]; P.pivH=brg(W.N,P.pivT); }
       const jt=P.pivK; const dh2=norm180(P.pivH-a.hdg), rate=clamp(40-len(a)*0.45,8,30), sg=P.pivSg||(P.pivSg=Math.sign(dh2)||1), tl0=((dh2*sg)%360+360)%360, turnLeft=tl0>340?0:tl0, da=sg*Math.min(turnLeft,rate*dt);
-      const r=hv(a.hdg+90*sg), C=[W.M[0]+r[0]*wb*0.3,W.M[1]+r[1]*wb*0.3], c=Math.cos(-da*D2R), sn=Math.sin(-da*D2R);
+      const r=hv(a.hdg+90*sg), fM=hv(a.hdg), M0=[W.N[0]-fM[0]*wb,W.N[1]-fM[1]*wb], C=[M0[0]+r[0]*wb*0.3,M0[1]+r[1]*wb*0.3],   /* turn on the spot round the life-size main axle (keeps it on the pavement) */ c=Math.cos(-da*D2R), sn=Math.sin(-da*D2R);
       const rot=q=>{ const x=q[0]-C[0], y=q[1]-C[1]; return [C[0]+x*c-y*sn, C[1]+x*sn+y*c]; };
       W.M=rot(W.M); W.N=rot(W.N); a.hdg=norm360(a.hdg+da); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; a.ias=Math.min(a.ias,3);
       // turned round: taxi on ONCE from where the nose wheel now is, joining the line smoothly; the new path never
@@ -651,8 +664,13 @@ function wheelStep(a,P,dt,s0){
       if(turnLeft-Math.abs(da)<=30){ const rest=[W.N.slice()], fh=hv(a.hdg); let i0=jt; for(let i=0;i<jt;i++){ if(P.cum[i]<s0) continue; const v=[P.pts[i][0]-W.N[0],P.pts[i][1]-W.N[1]]; if(v[0]*fh[0]+v[1]*fh[1]>5){ i0=i; break; } } for(let i=i0;i<P.pts.length;i++) rest.push(P.pts[i]);
         const keep={wl:a.wl}; startPath(a,rest,{...P.o,noPivot:true}); if(!a.path) a.path=P; a.wl=keep.wl; }
       return true; }
+    // the main gear trails at the wheelbase the tower draws (GSC x life size), so the big airframe never slides sideways
     const [N]=pathPos(P,P.s); let d=[N[0]-W.M[0],N[1]-W.M[1]], L=Math.hypot(d[0],d[1]);
-    if(L<1e-6){ d=hv(a.hdg); L=1; } W.N=N; W.M=[N[0]-d[0]/L*wb,N[1]-d[1]/L*wb]; }
+    if(L<1e-6){ d=hv(a.hdg); L=1; } W.N=N; W.M=[N[0]-d[0]/L*wb*GSC,N[1]-d[1]/L*wb*GSC];
+    // the last stretch into a stand or onto the runway: ease the airframe onto the final heading, so it arrives straight
+    // on the stand / centreline instead of being snapped round when it stops
+    const ht=P.onEnd==='park'&&STANDS[P.arg]?STANDS[P.arg].hdg:P.onEnd==='lined'&&RW[P.arg]?RW[P.arg].qfu:null, rem=P.cum.at(-1)-P.s, Lb=Math.max(12,wb*GSC*1.6);
+    if(ht!=null&&rem<Lb){ const w=1-rem/Lb, q=w*w*(3-2*w), fe=hv(ht), M2=[N[0]-fe[0]*wb*GSC,N[1]-fe[1]*wb*GSC]; W.M=[W.M[0]+(M2[0]-W.M[0])*q,W.M[1]+(M2[1]-W.M[1])*q]; } }
   a.hdg=brg(W.M,W.N); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; return false; }
 // put the aircraft's nose wheel on the runway centreline, aligned with it
 function alignOnRwy(a,E){ const R=RW[E], N=nosePt(a), v=[N[0]-R.thr[0],N[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1];
@@ -679,8 +697,11 @@ function stepAir(a,dt){
   a.dropZ=false; nav(a,dt); if(a.seq!=null) seqStep(a);
   // heading
   const d=norm180(a.tgt.hdg-a.hdg), rate=turnRate(a);   // orbit: standard rate (3°/s)
-  let turn=a.forceTurn? a.forceTurn*rate : clamp(d,-rate,rate)/1;
-  turn=clamp(turn,-rate,rate); a.turn=(a.turn||0)+clamp(turn-(a.turn||0),-rate*0.7*dt,rate*0.7*dt);   // bank in/out smoothly (~1.5 s)
+  /* Omar 2026-12-08: turns looked unreal. An airliner rolls into a turn over ~2-3 s and starts rolling out early, so it
+     arrives on the new heading with the wings level: turn rate changes at most acc °/s per second, and the demanded rate
+     near the target is the one it can still bring to zero in the heading left (no overshoot, no snap) */
+  const acc=rate*0.45; let turn=a.forceTurn? a.forceTurn*rate : Math.sign(d)*Math.min(rate,Math.sqrt(2*acc*Math.abs(d)),Math.abs(d)*0.25);   /* a small heading change is flown with a small bank, like an autopilot */
+  turn=clamp(turn,-rate,rate); a.turn=(a.turn||0)+clamp(turn-(a.turn||0),-acc*dt,acc*dt);
   a.hdg=norm360(a.hdg+a.turn*dt);
   // altitude
   if(a.glide!=null){ const want=a.glide; const need=(want-a.alt)/dt*60; a.vs=clamp(need,-2500,a.vs>0?0:0); if(a.alt<want) a.vs=0; }
@@ -775,6 +796,8 @@ function patLegs(E,hand,w){ const R=RW[E], D=patDims(w), P=(al,o)=>patP(E,hand,a
   return { dep:[P(0,0),P(a1,0)], cw:[P(a1,0),P(a1,D.W)], dw:[P(a1,D.W),P(a0,D.W)], base:[P(a0,D.W),P(a0,0)], fin:[P(a0,0),P(0,0)] }; }
 function flyLine(a,P0,h){ const v=[a.pos[0]-P0[0],a.pos[1]-P0[1]], r=hv(h+90), e=v[0]*r[0]+v[1]*r[1]; a.tgt.hdg=norm360(h-clamp(e*0.04,-35,35)); return e; }
 // orbit (Omar 2026-12-04): tight 360 at Vref (or the typed speed), ~30° bank capped at 3-5°/s (72-120 s), so many aircraft fit in the pattern. Short approach (circuit and its final): ~30° bank, so it can turn in sharply from where it is
+/* bank angle for the turn being flown: tan(bank) = turn rate x true airspeed / g, at most 30° */
+const bankOf=a=>clamp(Math.atan((a.turn||0)*D2R*Math.max(30,a.ias||0)*KT*(1+Math.max(0,a.alt||0)/1000*0.017)/9.81)/D2R,-30,30);
 const isShort=a=>(a.nav==='circuit'&&a.cir&&(a.cir.short||(a.cir.steep&&a.cir.leg==='finalturn')))||(a.nav==='app'&&a.app&&(a.app.short||(a.app.steep&&!a.app.est)));
 // Omar 2026-12-04: VFR orbit takes 50-60 s by type (IFR: ~30° bank, 3-5°/s); circuit turns (base / final) ~30° bank so they turn promptly
 const orbitRate=a=>a.perf.cat==='V'?360/clamp(50+(a.perf.vref-62)/7,50,60):clamp(630/Math.max(60,a.ias),3,5);
@@ -1857,7 +1880,7 @@ function drawPFD(){
   if(SEL&&SEL.kind==='veh'){ drawVehSpd(SEL); const e=document.getElementById('vSpd'); if(e) e.textContent=Math.round(SEL.ias)+' kt'; requestAnimationFrame(drawPFD); return; }
   const a=SEL&&SEL.kind==='ac'?SEL:null, w=pfd.width,h=pfd.height;
   pc.fillStyle='#000'; pc.fillRect(0,0,w,h);
-  const gnd=!a||!a.air; const pitch=gnd?0:clamp((a.vs||0)/Math.max(60,(a.gs||a.ias||60))/101.27*57.3,-15,20), bank=gnd?0:clamp((a.turn||0)*8,-30,30);
+  const gnd=!a||!a.air; const pitch=gnd?0:clamp((a.vs||0)/Math.max(60,(a.gs||a.ias||60))/101.27*57.3,-15,20), bank=gnd?0:bankOf(a);
   const cx=w/2,cy=h/2-10;
   pc.save(); pc.beginPath(); pc.rect(56,10,w-112,h-50); pc.clip(); pc.translate(cx,cy); pc.rotate(-bank*D2R); pc.translate(0,pitch*4);
   pc.fillStyle='#2f7fd1'; pc.fillRect(-300,-300,600,300); pc.fillStyle='#b5651d'; pc.fillRect(-300,0,600,300); pc.strokeStyle='#fff'; pc.beginPath(); pc.moveTo(-300,0); pc.lineTo(300,0); pc.stroke();
@@ -2112,7 +2135,7 @@ function broadcast(force){ const now=Date.now(); if(!force&&now-lastB<50) return
   const msg={t:'state',wx:{inp:WX.inp,cur:WX.cur,hist:WX.hist.slice(-600),active:activeRwy},
     sb:Object.keys(SBOFF), traffic:TR.map(a=>{ let v=[0,0],vz=0; if(a._bp){ const dt=(now-a._bt)/1000; if(dt>0.02){ v=[(a.pos[0]-a._bp[0])/dt,(a.pos[1]-a._bp[1])/dt]; vz=(a.alt-a._ba)/dt; } }
       a._bp=a.pos.slice(); a._ba=a.alt; a._bt=now;
-      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,rev:a.mode==='rollout'&&(a.rollT||0)>1.2&&a.ias>60&&a.type!=='C172'?1:undefined,spl:a.type==='C172'?undefined:((a.mode==='rollout'&&a.ias>30)||a.mode==='rto')?1:(a.air&&a.sbrk)?0.5:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
+      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+bankOf(a).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,rev:a.mode==='rollout'&&(a.rollT||0)>1.2&&a.ias>60&&a.type!=='C172'?1:undefined,spl:a.type==='C172'?undefined:((a.mode==='rollout'&&a.ias>30)||a.mode==='rto')?1:(a.air&&a.sbrk)?0.5:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
   const wxDue=force||now-lastWxB>=1000; if(wxDue) lastWxB=now; else delete msg.wx;   // the full weather block (600-sample history) only once a second
   try{ bc&&bc.postMessage(msg); }catch(e){}
   if(NET.on) NET.sendState(wxDue?{wx:{inp:WX.inp},wxc:WX.cur,traffic:msg.traffic,sb:msg.sb}:{wxc:WX.cur,traffic:msg.traffic,sb:msg.sb});
