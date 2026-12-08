@@ -908,7 +908,7 @@ function stepAir(a,dt){
   { const fpa=Math.atan2(a.vs/60*0.3048,Math.max(30,a.gs||a.ias)*KT)*57.3, fl=a.nav==='app'&&a.app&&a.app.est&&a.ldg&&(a.alt-(RW[a.app.end].elev||ELEV))*0.3048<18, want=fl?(a.perf.w==='L'?6:5.5):clamp(fpa+(a.ias<a.perf.vapp+15?5:2),-6,18); a.pitch=(a.pitch||0)+clamp(want-(a.pitch||0),-2.5*dt,(fl?3:2.5)*dt); }   // flare below ~60 ft: nose up so the main gear touches first
   if(a.gearUp&&a.gearDown&&a.vs>100&&a.alt>ELEV+50){ a.gearDown=false; a.gearUp=false; a.status='Pozitif tırmanış, gear up'; renderStrips(); renderFMS(); }
   // speed
-  a.ias+=clamp(a.tgt.spd-a.ias,-(a.perf.w==='L'?2:1.5)*dt,1.5*dt);
+  a.ias+=clamp(a.tgt.spd-a.ias,-(a.perf.w==='L'?2:1.5)*(a.sbrk?2:1)*dt,1.5*dt);   /* speedbrake out: slows down twice as fast */
   const tas=a.ias*(1+0.02*(a.alt/1000)), w=windAt(), wv=hv(w.dir+180), v=hv(a.hdg);
   const gs=Math.max(40,tas-w.spd*Math.cos((w.dir-a.hdg)*D2R));   // heading is flown as track (no sideways drift)
   a.pos=[a.pos[0]+v[0]*gs*KT*dt, a.pos[1]+v[1]*gs*KT*dt]; a.gs=gs;
@@ -1102,8 +1102,8 @@ function straight(a,dt){ const S_=a.si, {R,along,xt}=rwyFrame(a,S_.end), hd=Math
 }
 function alertPilot(msg){ toast(msg,7000); try{ const el=document.getElementById('toast'); el.classList.add('alert'); setTimeout(()=>el.classList.remove('alert'),7000); }catch(e){} }
 function touchdown(a,R){ { const v=[a.pos[0]-R.thr[0],a.pos[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1]; a.pos=[R.thr[0]+R.u[0]*s,R.thr[1]+R.u[1]*s]; }   // main wheels on the centreline
-  a.air=false; a.alt=R.elev; a.vs=0; a.tdHold=1.5; a.spdSet=null; a.nav='hdg'; a.mode='rollout'; a.rollT=0; a.hdg=R.qfu; a.rollEnd=R.end; a.rollS0=-rwyFrame(a,R.end).along; a.status='İndi '+R.end; a.ldg=false; a.ga=false; a.wentAround=false; renderStrips(); renderFMS(); toast(`${a.cs} ${R.end} pistine ${a.tdz||300} m'de indi`); a.tdz=null; }
-function goAround(a,why){ const R=RW[a.app?a.app.end:a.rwy]; a.nav='hdg'; a.tgt.hdg=R?R.qfu:a.hdg; a.tgt.alt=Math.max(a.alt+1000,ELEV+3000); a.spdSet=null; a.tgt.spd=Math.max(a.ias,a.perf.vapp+25); a.app=null; a.ldg=false; a.tdz=null; a.cir=null; a.si=null;
+  a.air=false; a.alt=R.elev; a.vs=0; a.tdHold=1.5; a.spdSet=null; a.nav='hdg'; a.mode='rollout'; a.rollT=0; a.sbrk=false; a.hdg=R.qfu; a.rollEnd=R.end; a.rollS0=-rwyFrame(a,R.end).along; a.status='İndi '+R.end; a.ldg=false; a.ga=false; a.wentAround=false; renderStrips(); renderFMS(); toast(`${a.cs} ${R.end} pistine ${a.tdz||300} m'de indi`); a.tdz=null; }
+function goAround(a,why){ a.sbrk=false; const R=RW[a.app?a.app.end:a.rwy]; a.nav='hdg'; a.tgt.hdg=R?R.qfu:a.hdg; a.tgt.alt=Math.max(a.alt+1000,ELEV+3000); a.spdSet=null; a.tgt.spd=Math.max(a.ias,a.perf.vapp+25); a.app=null; a.ldg=false; a.tdz=null; a.cir=null; a.si=null;
   a.gearUp=a.perf.gear; a.ga=true; a.wentAround=true; a.climbLd=true; a.status='GO-AROUND'+(why?' ('+why+')':''); renderStrips(); renderFMS(); toast(`GO-AROUND: ${a.cs}${why?' · '+why:''}`); }
 function stepTakeoff(a,dt){
   const R=RW[a.toEnd]; a.ias+=a.perf.acc*dt;
@@ -1152,7 +1152,7 @@ const ICONS=[
   ['startup','Start-Up','gnd'],['switchoff','Switch Off','gnd'],['giveway','Give Way','gnd'],['park','Trafik Park','gnd'],['push','Trafik PushBack','gnd'],['pushstop','PushBack Durdurma','gnd'],['taxi','Trafik Taksi','gnd'],
   ['taxistop','Taksi Durdurma','gnd'],['cross','Cross Runway','gnd'],['lineup','Line-Up','gnd'],['lubehind','Line-Up Behind (L_B)','gnd'],['backtrack','Backtrack','gnd'],['turn180','180° Turn','gnd'],['takeoff','Take-Off','gnd'],['tocancel','Cancel Take-Off','gnd'],
   ['sid','SID','air'],['enroute','ENROUTE','air'],['holding','HOLDING','air'],['approach','APPROACH','air'],['ils','ILS Approach (sadece IFR)','air'],['star','STAR','air'],
-  ['landing','LANDING','air'],['extend','Extend Downwind','air'],['straight','Straight Approach','air'],['shortapp','Short Approach (pas geçenler)','air'],['visual','Görerek Yaklaşma','air'],['orbit','Orbit','air'],['teleport','Reposition Aircraft','any'],['goaround','Go-Around (Meydan Turu)','air'],['sequence','Havada Sıralama (Follow Traffic)','air']];
+  ['landing','LANDING','air'],['extend','Extend Downwind','air'],['straight','Straight Approach','air'],['shortapp','Short Approach (pas geçenler)','air'],['visual','Görerek Yaklaşma','air'],['orbit','Orbit','air'],['teleport','Reposition Aircraft','any'],['goaround','Go-Around (Meydan Turu)','air'],['spoiler','Spoiler / Speedbrake aç-kapa','air'],['sequence','Havada Sıralama (Follow Traffic)','air']];
 function cmd(k){
   const a=SEL; if(!a){ toast('Önce bir uçak seç.'); return; }
   const veh=a.kind==='veh';
@@ -1230,6 +1230,8 @@ function cmd(k){
       const code=(a.ades&&a.ades!=='LTAC'&&APT[a.ades])?a.ades:'LTAC', ap=APT[code]; if(!ap){ toast('Varış meydanı bulunamadı.'); return; }
       a.nav='enroute'; a.dct={p:g2l(ap.lat,ap.lon),label:code}; a.status='Enroute → '+code; break; }
     case 'holding': { if(!a.air){ toast('Uçak havada değil.'); return; } a.nav='hold'; a.hold={fix:a.pos.slice(),inb:a.hdg,ph:0,t:0}; a.status='Holding (sağ)'; break; }
+    case 'spoiler': { if(!a.air){ toast('Spoiler havada açılır; inişte kendiliğinden açılıyor.'); return; } if(a.type==='C172'){ toast('C172\'de spoiler yok.'); return; }
+      a.sbrk=!a.sbrk; a.status=a.sbrk?'Speedbrake açık':'Speedbrake kapalı'; toast(`${a.cs} speedbrake ${a.sbrk?'AÇIK':'kapalı'}`); renderStrips(); renderFMS(); return; }
     case 'ils': { if(!a.air){ toast('Uçak havada değil.'); return; }
       if(a.rules!=='I'){ toast(`ILS butonu sadece IFR uçaklar için. ${a.cs} VFR: Görerek Yaklaşma ya da trafik paterni kullan.`); return; }
       openIls(a); return; }
@@ -2032,6 +2034,7 @@ function tile(k){
     orbit:`<rect width="36" height="36" fill="#2a5f9e"/><circle cx="18" cy="18" r="11" fill="none" stroke="#fff" stroke-width="2"/>${plane(18,18,-90,1)}<path d="M28 13l1 6-5-2z" fill="#fff"/>`,
     teleport:`<rect width="36" height="36" fill="#3b6aa8"/>${plane(13,22,-90,0.9,'#cfe0ff')}<path d="M22 6l2 4 4 1-4 2-1 4-2-4-4-1 4-2z" fill="#fff"/><path d="M22 22l6-6" stroke="#fff" stroke-dasharray="2 2"/>`,
     goaround:`<rect width="36" height="36" fill="#c2410c"/><path d="M6 27h24" stroke="#fff" stroke-width="2"/><path d="M8 24c6-1 11-6 14-15" stroke="#fff" stroke-width="2.4" fill="none"/><path d="M17 9l6-3 1 7z" fill="#fff"/><text x="27" y="33" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" font-family="system-ui">GA</text>`,
+    spoiler:`<rect width="36" height="36" fill="#2a5f9e"/><path d="M3 24L33 19l0 4L3 28z" fill="#e5e7eb"/><path d="M14 22.2l9-1.6-4-8.5-8 1.5z" fill="#9ca3af" stroke="#fff" stroke-width="0.8"/><text x="18" y="34" font-size="7" font-weight="700" fill="#fff" text-anchor="middle">SPLR</text>`,
     sequence:`<rect width="36" height="36" fill="#0e7490"/><path d="M5 26h26" stroke="#fff" stroke-width="1.5" stroke-dasharray="3 2"/><path d="M24 18l6-3-6-3v2h-4v2h4z" fill="#fff"/><path d="M11 18l6-3-6-3v2H7v2h4z" fill="#fff"/><text x="10" y="34" font-size="8" font-weight="700" fill="#fff" text-anchor="middle" font-family="system-ui">2</text><text x="24" y="34" font-size="8" font-weight="700" fill="#fff" text-anchor="middle" font-family="system-ui">1</text>`};
   return `<svg viewBox="0 0 36 36">${T[k]}</svg>`;
 }
@@ -2326,7 +2329,7 @@ function broadcast(force){ const now=Date.now(); if(!force&&now-lastB<50) return
   const msg={t:'state',wx:{inp:WX.inp,cur:WX.cur,hist:WX.hist.slice(-600),active:activeRwy},
     sb:Object.keys(SBOFF), traffic:TR.map(a=>{ let v=[0,0],vz=0; if(a._bp){ const dt=(now-a._bt)/1000; if(dt>0.02){ v=[(a.pos[0]-a._bp[0])/dt,(a.pos[1]-a._bp[1])/dt]; vz=(a.alt-a._ba)/dt; } }
       a._bp=a.pos.slice(); a._ba=a.alt; a._bt=now;
-      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,rev:a.mode==='rollout'&&(a.rollT||0)>1.2&&a.ias>60&&a.type!=='C172'?1:undefined,spl:((a.mode==='rollout'&&a.ias>30)||a.mode==='rto')&&a.type!=='C172'?1:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
+      return {ts:now,id:a.id,kind:a.kind,cs:a.cs,type:a.type,airline:a.airline,rep:a.rep||0,eng:!!a.eng,lt:lightsOf(a),gear:a.kind==='ac'?+(a.gearK??1).toFixed(2):1,crash:a.mode==='crash',pos:a.pos,hdg:a.hdg,pt:+(a.pitch||0).toFixed(1),bk:a.air?+clamp((a.turn||0)*8,-30,30).toFixed(1):0,alt:a.alt,air:!!a.air,ias:a.ias,tug:a.tug?a.tug.ph:undefined,su:a.su?1:undefined,rev:a.mode==='rollout'&&(a.rollT||0)>1.2&&a.ias>60&&a.type!=='C172'?1:undefined,spl:a.type==='C172'?undefined:((a.mode==='rollout'&&a.ias>30)||a.mode==='rto')?1:(a.air&&a.sbrk)?0.5:undefined,deco:a.deco?1:undefined,v:[+v[0].toFixed(2),+v[1].toFixed(2)],vz:+vz.toFixed(2)}; })};
   const wxDue=force||now-lastWxB>=1000; if(wxDue) lastWxB=now; else delete msg.wx;   // the full weather block (600-sample history) only once a second
   try{ bc&&bc.postMessage(msg); }catch(e){}
   if(NET.on) NET.sendState(wxDue?{wx:{inp:WX.inp},wxc:WX.cur,traffic:msg.traffic,sb:msg.sb}:{wxc:WX.cur,traffic:msg.traffic,sb:msg.sb});

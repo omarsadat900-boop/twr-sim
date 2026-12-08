@@ -1211,7 +1211,7 @@ function effFrame(o,a,SP,dt){
   if(o.tdn>0){ o.tdn-=dt; o.g.localToWorld(_pv.set(0,G.wr||0.4,z0+G.nose));
     puff(_pv,new THREE.Vector3(rand(-1,1),rand(0.6,1.4),rand(-1,1)).addScaledVector(vel,0.12),{life:rand(1.8,2.6),s0:R*0.7*gs,s1:R*3*gs,a:0.45,drag:1.2,up:0.3}); }
   // ground spoilers: up on the wing as the wheels touch (with the reversers), down again at taxi speed
-  { const S=ud.spoilers; if(S&&S.length){ const w=a.spl?1:0; o.splK=(o.splK||0)+Math.max(-dt/2,Math.min(dt/0.8,w-(o.splK||0)));
+  { const S=ud.spoilers; if(S&&S.length){ const w=+a.spl||0;   /* 1 = ground spoilers, 0.5 = speedbrake in flight */ o.splK=(o.splK||0)+Math.max(-dt/2,Math.min(dt/0.8,w-(o.splK||0)));
     if(o.splK>0||o.splOn){ o.splOn=o.splK>0; for(const g of S){ g.children[0].visible=o.splK>0.02; g.quaternion.setFromAxisAngle(GAX.fromArray(g.userData.ax),g.userData.up*o.splK*0.87); } } } }
   // reversers
   const want=a.rev?1:0; o.revK=(o.revK||0)+Math.max(-dt/1.2,Math.min(dt/1.2,want-(o.revK||0)));
