@@ -43,3 +43,12 @@ the loader, carts and tractor were first cut out of the bigger .ac scenes (`spli
   - Contains OpenStreetMap data © OpenStreetMap contributors, available under the Open Database License (ODbL): https://www.openstreetmap.org/copyright
   - Building footprints from Microsoft ML Buildings (CDLA Permissive 2.0).
   - Building heights are mostly estimated from class and footprint size; footprints, names and positions are from the data.
+
+## Airline liveries (logos and titles)
+The airline paint is drawn in the browser (`kaynak/public/models.js`, `LIVERY`) on top of the models, using the airlines' real logos and titles from `public/liv/`:
+| File | Source |
+|---|---|
+| thy_icon.svg, thy_title.svg, pgt_title.svg | Soaring Symbols (https://github.com/anhthang/soaring-symbols), Turkish Airlines and Pegasus vector logos (title cropped from the wordmark) |
+| tkj_a.png, tkj_title.png, sxs_title.png, cai_c.png, cai_title.png, kkk_logo.png, kkk_title.png | airline-logos collection (https://github.com/Jxck-S/airline-logos) |
+
+All logos and titles are trademarks of their airlines (Turkish Airlines, AJet, Pegasus, SunExpress, Corendon, AtlasGlobal). They are used here only to show the real liveries in this private, non-commercial training simulator.
