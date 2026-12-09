@@ -186,6 +186,12 @@
   #npEd button{border:1px solid var(--line2);background:var(--panel2);color:#fff;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:12px} #npEd button.pri{background:var(--acc);border-color:var(--acc)} #npEd button.on{background:#1f7a3a;border-color:#1f7a3a}
   #npEd .hint{margin:0}
   @media (max-width:1200px){ #body{grid-template-columns:280px 1fr 300px} #top .hint2{display:none} }
+  /* right column (Uçak ekle + Meteoroloji) can be minimised so the map gets wider */
+  .minb{height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);color:#cfe3f5;font:600 11px system-ui;letter-spacing:0;text-transform:none;cursor:pointer;white-space:nowrap} .minb:hover{background:#1a2e4b}
+  .h3r{display:flex;align-items:center;gap:6px}
+  body.rmin #right{display:none} body.rmin #body{grid-template-columns:310px 1fr} body.np.rmin #body{grid-template-columns:270px 1fr}
+  #rOpen{right:12px;top:42px;height:32px;padding:0 12px;border-radius:8px;border:1px solid #3b82f6;background:#1d4ed8;color:#fff;font:600 12px system-ui;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.45)} #rOpen:hover{background:#2563eb}
+  @media (max-width:1200px){ body.rmin #body{grid-template-columns:280px 1fr} }
 </style>
 </head>
 <body>
@@ -260,6 +266,7 @@
       <div class="ov" id="clock"></div>
       <div class="ov" id="north">N ↑</div>
       <div class="ov" id="mode" hidden></div>
+      <button class="ov" id="rOpen" type="button" hidden title="Uçak ekleme ve meteoroloji panelini geri aç">◧ Uçak ekle · Meteoroloji</button>
       <div id="np" hidden><div id="npH"><span id="npT">FMS</span><span class="sp"></span><button id="npEdit" type="button" title="İkonların sırasını değiştir">✎ Sıra</button><button id="npReset" type="button" hidden>Varsayılan</button><button id="npX" type="button" title="Paneli kapat">✕</button></div>
         <div id="npR"><div id="npF"></div><div id="npI"></div><div id="npPf"><div id="npVb" hidden><button data-vd="-5" type="button">− 5</button><button data-vd="0" type="button">Hız gir</button><button data-vd="5" type="button">+ 5</button></div></div><div id="npS"></div></div>
         <div id="npEd" hidden></div></div>
@@ -269,7 +276,7 @@
     </main>
     <!-- RIGHT: add + weather + participants -->
     <aside class="col" id="right">
-      <section class="card" id="dlgAdd"><h3><span id="addT">Uçak ekle</span><span class="tabs"><button data-tab="add" class="on">Uçak</button><button data-tab="veh">Araç</button></span></h3>
+      <section class="card" id="dlgAdd"><h3><span id="addT">Uçak ekle</span><span class="h3r"><span class="tabs"><button data-tab="add" class="on">Uçak</button><button data-tab="veh">Araç</button></span><button class="minb" data-rmin type="button" title="Sağ paneli küçült: harita genişler">⊟ Küçült</button></span></h3>
 <section id="secAc">
     <div class="fgrid">
       <label>Callsign<input id="aCs" placeholder="THY7TK"></label>
@@ -318,7 +325,7 @@
     <div class="acts"><button class="btn" id="vPick">Haritadan seç</button><button class="btn pri" id="vAdd">Ekle</button></div>
   </section>
         </section>
-      <section class="card" id="awos"><h3><span>Meteoroloji</span><span class="seg" id="wxMode"><button data-m="manual" class="on">Manual</button><button data-m="auto">Automatic</button></span></h3>
+      <section class="card" id="awos"><h3><span>Meteoroloji</span><span class="h3r"><span class="seg" id="wxMode"><button data-m="manual" class="on">Manual</button><button data-m="auto">Automatic</button></span><button class="minb" data-rmin type="button" title="Sağ paneli küçült: harita genişler">⊟ Küçült</button></span></h3>
         <div id="awnote">Buradaki her değişiklik ATC'nin AWOS ekranına anında gider.</div>
         <div class="wxin" id="wxin"></div>
       </section>
@@ -1938,9 +1945,16 @@ $('mAc').onclick=e=>{ e.stopPropagation(); $('dAc').hidden=!$('dAc').hidden; $('
   q('spd').textContent=v?'Araç hızı (kt)':'IAS / TAS · Taksi hızı'; q('del').textContent=v?'Aracı kaldır':'Uçağı kaldır'; q('hdg').hidden=v; q('alt').hidden=v; };
 addEventListener('click',()=>{ $('dMain').hidden=true; $('dAc').hidden=true; $('dPat').hidden=true; });
 document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openAdd(b.dataset.open));
+// right column minimise (Küçült) / restore; remembered on this device
+function setRmin(on){ document.body.classList.toggle('rmin',on); $('rOpen').hidden=!on; try{ localStorage.setItem('twr.rmin',on?'1':'0'); }catch(e){}
+  resize(); dispatchEvent(new Event('resize')); }
+document.querySelectorAll('[data-rmin]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); setRmin(true); });
+$('rOpen').onclick=e=>{ e.stopPropagation(); setRmin(false); };
+try{ if(localStorage.getItem('twr.rmin')==='1') setRmin(true); }catch(e){}
 function openAdd(which){
+  if(document.body.classList.contains('rmin')) setRmin(false);
   if(which==='air'){ openAdd('add'); $('aLoc').value='dir'; locUI(); return; }
-  if(which==='wx'){ $('awos').scrollIntoView({behavior:'smooth',block:'start'}); $('wDir1').focus(); return; }
+  if(which==='wx'){ $('awos').scrollIntoView({behavior:'smooth',block:'start'}); $('wDir')?.focus(); return; }
   $('secAc').hidden=which!=='add'; $('secVeh').hidden=which!=='veh';
   document.querySelectorAll('#dlgAdd [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===which));
   $('addT').textContent=which==='add'?'Uçak ekle':'Araç ekle';
