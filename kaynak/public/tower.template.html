@@ -230,8 +230,9 @@ function renderAWOS(){
   const box=document.getElementById('rwys');
   ['03L','03R','21L','21R'].forEach(r=>{ const b=document.createElement('button'); b.textContent=r; b.dataset.r=r; b.onclick=()=>{ active=r; renderAWOS(); }; box.appendChild(b); });
   active=suggested()+'R'; renderAWOS();
-  const tick=()=>{ const clk=awDoc().getElementById('clock'); if(clk) clk.textContent=AWOS.clock(); if(AWWIN&&AWWIN.closed) awBack(); if(Date.now()-WXR_t>4000) WXL.tick(1); renderAWOS(); };
-  tick(); setInterval(tick,1000);
+  /* the separate AWOS window drives this tick too: when this page is hidden or covered (tablet tab switch, popup on top) the browser throttles its timers to once a minute, the visible popup is not throttled */
+  let lastTk=0; const tick=()=>{ const n=Date.now(); if(n-lastTk<900) return; lastTk=n; const clk=awDoc().getElementById('clock'); if(clk) clk.textContent=AWOS.clock(); if(AWWIN&&AWWIN.closed) awBack(); if(Date.now()-WXR_t>4000) WXL.tick(1); renderAWOS(); };
+  window.__awTick=tick; tick(); setInterval(tick,1000);
 }
 
 // ===================== AWOS panel layout: width, side, separate window (remembered in this browser) =====================
@@ -281,7 +282,7 @@ document.getElementById('awOut').onclick=()=>{
     #mon .mclk{text-align:center;font:700 1.9em/1.25 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f4f5f3;border:1px solid #c3c6c0;font-variant-numeric:tabular-nums}
     #mon table.mq td:nth-child(1){width:27%} #mon table.mq td:nth-child(2){width:45%}
     @media (max-aspect-ratio:1/1){html,body{overflow:auto;height:auto} #mon{height:auto;grid-template-columns:1fr;grid-template-rows:none;--fs:min(3vw,2.4vh)} #mon .ms{grid-template-rows:none;grid-template-columns:1fr 1.2fr} #mon .md{aspect-ratio:1} #mon .ml{grid-template-columns:1fr;grid-template-rows:6fr 2fr} #mon .ms:last-child .ml{grid-template-columns:1fr;grid-template-rows:2fr 6fr} #mon table.mq{height:100%} #mon .mc{grid-template-rows:auto} #mon table.mm tr{height:2.1em}}</style></head>
-    <body><div id="mon"></div></body></html>`); w.document.close();
+    <body><div id="mon"></div><script>setInterval(function(){ try{ if(opener&&!opener.closed&&opener.__awTick) opener.__awTick(); }catch(e){} },250);<\/script></body></html>`); w.document.close();
   AWWIN=w; for(const k in _html) delete _html[k]; document.getElementById('awBox').style.display='none'; document.getElementById('awPop').style.display='block'; renderAWOS();
   w.addEventListener('beforeunload',()=>setTimeout(awBack,0)); };
 addEventListener('beforeunload',()=>{ try{ if(AWWIN&&!AWWIN.closed) AWWIN.close(); }catch(e){} });
