@@ -1064,7 +1064,7 @@ function acLights(o){ const L=o.g.userData.lights||{}, out={};
   out.landH=P.land.map(p=>lampSprite(o,p));   // soft halo round each landing lamp: the glare a bright lamp makes when it points at you
   // beams: landing lights reach far and dip slightly; the taxi light is aimed down at the taxiway ~12 fuselage radii ahead
   const s=Math.max(0.5,P.R/2);
-  out.landB=P.land.map(p=>{ const m=beamMesh(160*s,0.25*s,9*s,2.5); m.position.set(p[0],p[1],p[2]); o.g.add(m); return m; });
+  out.landB=P.land.map(p=>{ const m=beamMesh(220*s,0.3*s,2.6*s,1.5); m.position.set(p[0],p[1],p[2]); o.g.add(m); return m; });   /* Omar 2026-12-10: a straight, narrow shaft, not a cone */
   { const th=Math.atan2(P.taxi[1],Math.max(8,P.R*14))*180/Math.PI; const m=beamMesh(Math.max(12,P.R*20),0.18*s,4.5*s,th); m.position.set(...P.taxi); o.g.add(m); out.taxiB=m; }
   // lit patch on the ground ahead of the nose (night, on the ground): long and narrow, starting a little ahead of the nose
   const pool=new THREE.Mesh(POOL,new THREE.MeshBasicMaterial({map:GLOW,color:'#fff1d0',transparent:true,opacity:0.5,blending:THREE.AdditiveBlending,depthWrite:false}));
@@ -1086,12 +1086,19 @@ function setAcLights(o,m,t,night,air){ const X=o.lt; if(!X) return; const gs=Mat
   const strobe=(m&16)&&(sb<0.05||(sb>0.14&&sb<0.19)); on('strobeL',strobe,P.R*1.0,night?8:6); on('strobeR',strobe,P.R*1.0,night?8:6);   // strobes: brightest, still seen in daylight
   // landing / taxi lamps in the wing roots / on the nose gear
   const land=!!(m&2), taxi=!!(m&1)&&!land;
-  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*1.25,night?(air?15:13):(air?11:9))); s.material.opacity=Math.min(1,vis*1.2); } }
-  for(const s of X.landH){ s.visible=land&&vis>0.05; if(s.visible){ s.scale.setScalar(lampS(P.R*3,night?(air?28:22):(air?17:13))); s.material.opacity=vis*vis*(night?0.4:0.28); } }
+  // Omar 2026-12-10: zoomed out, the lamp glow covered the whole nose. The round glow is now never bigger than a small
+  // part of the aircraft as it appears on screen (acPx = drawn length in pixels); the light itself shows as the straight beam
+  const acPx=(P.L*gs/d3)/pxA, capPx=px=>Math.min(px,Math.max(5,acPx*0.08));
+  for(const s of X.land){ s.visible=land&&vis>0.01; if(s.visible){ s.scale.setScalar(lampS(P.R*0.9,capPx(night?(air?15:13):(air?11:9)))); s.material.opacity=Math.min(1,vis*1.2); } }
+  const hK=Math.min(1,Math.max(0,(acPx-90)/160));   /* the soft halo only when the aircraft is big on screen */
+  for(const s of X.landH){ s.visible=land&&vis>0.05&&hK>0; if(s.visible){ s.scale.setScalar(lampS(P.R*2.2,Math.min(night?(air?28:22):(air?17:13),acPx*0.12))); s.material.opacity=vis*vis*(night?0.35:0.22)*hK; } }
   X.taxi.visible=(land||taxi)&&!air&&vis>0.01; if(X.taxi.visible){ X.taxi.scale.setScalar(lampS(P.R*1.0,night?10:7)); X.taxi.material.opacity=Math.min(1,vis); }
   // beams: only at night, seen best from the side (from straight ahead the lamp itself is what you see, not the shaft)
   const sideK=Math.min(1,Math.max(0,(Math.sqrt(Math.max(0,1-fw3*fw3))-0.12)/0.5)), far=Math.min(1,Math.max(0.25,1600/d3));
-  for(const b of X.landB){ b.visible=night&&land; if(b.visible) b.material.uniforms.op.value=(air?0.55:0.42)*(0.35+0.65*sideK)*far; }
+  // landing-light beams: at night, and in daylight for aircraft in the air (approach / departure), so arriving traffic shows a
+  // straight shaft ahead of the nose. Kept at least ~2 px wide on screen so it stays clearly visible when zoomed out
+  const bw=Math.max(1,(2.2*pxA*d3)/(Math.max(0.5,P.R/2)*1.4*gs));
+  for(const b of X.landB){ b.visible=land&&(night||air)&&vis>0.02; if(b.visible){ b.scale.set(bw,bw,1); b.material.uniforms.op.value=(night?(air?0.7:0.5):0.42)*Math.max(0.35,sideK)*Math.max(far,0.5); } }   /* end-on (straight at the tower) a shaft would only show as a round blob over the nose: it fades out there */
   X.taxiB.visible=night&&(land||taxi)&&!air; if(X.taxiB.visible) X.taxiB.material.uniforms.op.value=0.45*(0.35+0.65*sideK)*far;
   // ground patch: taxi light lights the taxiway just ahead; landing lights a longer strip of runway
   X.pool.visible=night&&!air&&(land||taxi);

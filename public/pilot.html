@@ -709,7 +709,7 @@ for(const k in TYPES){ TYPES[k].span=DIM[k][0]; TYPES[k].len=DIM[k][1]; TYPES[k]
 const VEHDIM={'Fire truck':[3,12],'Police':[1.9,4.6],'Ambulance':[2,6.5],'Follow-me':[1.9,5.2],'Passenger bus':[3,13.8],'Catering truck':[2.5,9]};
 const span=a=>a.kind==='veh'?(VEHDIM[a.type]||[2.5,6])[0]:a.perf.span, len=a=>a.kind==='veh'?(VEHDIM[a.type]||[2.5,6])[1]:a.perf.len;
 // nose-wheel geometry: the nose wheel runs exactly on the yellow line, the main gear trails behind it
-const noseOff=a=>a.perf.len/2-a.perf.ng, wbase=a=>a.perf.mg-a.perf.ng, GSC=2;   /* GSC: the tower draws traffic 2x life size (TRAFFIC_SCALE) */
+const noseOff=a=>a.perf.len/2-a.perf.ng, wbase=a=>a.perf.mg-a.perf.ng, GSC=2, TAXC=0.5;   /* GSC: the tower draws traffic 2x life size (TRAFFIC_SCALE) */
 function nosePt(a){ const f=hv(a.hdg), d=noseOff(a); return [a.pos[0]+f[0]*d,a.pos[1]+f[1]*d]; }
 function mainPt(a){ const f=hv(a.hdg), d=a.perf.mg-a.perf.len/2; return [a.pos[0]-f[0]*d,a.pos[1]-f[1]*d]; }
 function fromNose(t,N,h){ const T=TYPES[t]||t, f=hv(h), d=T.len/2-T.ng; return [N[0]-f[0]*d,N[1]-f[1]*d]; }
@@ -797,22 +797,38 @@ function smoothPath(pts,r,stepDeg){
 // aircraft taxi line: resample every sp metres (this also cuts the short zig-zags where a lane node sits beside the
 // lead-in) and round it with Chaikin corner cutting, so the nose wheel steers through smooth arcs of roughly the
 // painted fillet radius; straight lines stay straight and both end points stay exact (stop mark / holding point)
+const cumLen=q=>{ let s=0; for(let i=1;i<q.length;i++) s+=dist(q[i-1],q[i]); return s; };
 function smoothTaxi(pts,a){
-  const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i])); const L=cum.at(-1); if(L<4) return pts;
-  const D=[]; for(let s=0,i=1;s<=L;s+=1){ while(i<cum.length-1&&cum[i]<s) i++; const A=pts[i-1],B=pts[i],t=clamp((s-cum[i-1])/((cum[i]-cum[i-1])||1),0,1); D.push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]); }
-  D.push(pts.at(-1).slice()); const wb=wbase(a)*GSC, LH=clamp(wb*0.6,10,26), RMIN=clamp(wb*0.55,8,22), DK=(1/RMIN)/clamp(wb*0.22,3,9), ST=1;
-  // pure pursuit: the nose wheel steers at a point LH metres further along the painted line, never tighter than RMIN;
-  // it rounds corners and irons out short zig-zags (a lane node beside a lead-in) the way a pilot would taxi.
-  // Sizes are those of the aircraft as drawn (GSC x life size), and the steering (curvature) builds up and eases off
-  // gradually like a tiller, never in one jump (Omar 2026-12-08: turns looked unreal)
-  const h0=brg(D[0],D[Math.min(D.length-1,Math.round(LH/2))]); let p=D[0].slice(), j=0, k=0, h=Math.abs(norm180(a.hdg-h0))<60?a.hdg:h0; const out=[p.slice()];
-  for(let it=0;it<20000;it++){
-    let bj=j, bd=1e9; for(let k=j;k<Math.min(D.length,j+40);k++){ const d=dist(p,D[k]); if(d<bd){ bd=d; bj=k; } } j=bj;
-    const T=D[Math.min(D.length-1,j+Math.round(LH))], rem=dist(p,D.at(-1));
-    if(rem<ST*1.5||(j>=D.length-2)) break;
-    const al=norm180(brg(p,T)-h)*D2R, kw=clamp(2*Math.sin(al)/Math.max(LH*0.5,dist(p,T)),-1/RMIN,1/RMIN); k=it===0?kw:k+clamp(kw-k,-DK*ST,DK*ST);   /* already steering when it starts (e.g. at the end of a turn on the spot) */
-    h=norm360(h+k*ST/D2R); const v=hv(h); p=[p[0]+v[0]*ST,p[1]+v[1]*ST]; if(it%2) out.push(p.slice()); }
-  out.push(D.at(-1)); return out; }
+  const wb=wbase(a)*GSC, dC=wb*TAXC, ST=0.5;
+  // the line the pilot keeps the point C on: the painted line with its corners rounded (fillet ~ painted turn-in curves)
+  const Q=smoothPath(pts,clamp(wb*0.35,6,22),6);
+  const cum=[0]; for(let i=1;i<Q.length;i++) cum.push(cum[i-1]+dist(Q[i-1],Q[i])); const L=cum.at(-1); if(L<4) return pts;
+  // ... resampled every 0.5 m and carried on straight past its end
+  const E=pts.at(-1); let iq=Q.length-2; while(iq>0&&dist(Q[iq],E)<6) iq--; const fe=hv(brg(Q[iq],E)), XT=wb+20;
+  const D=[]; for(let s=0,i=1;s<=L;s+=ST){ while(i<cum.length-1&&cum[i]<s) i++; const A=Q[i-1],B=Q[i],t=clamp((s-cum[i-1])/((cum[i]-cum[i-1])||1),0,1); D.push([A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]); }
+  for(let s=ST;s<=XT;s+=ST) D.push([E[0]+fe[0]*s,E[1]+fe[1]*s]);
+  // Omar 2026-12-10: the nose turned, then the tail swung round as if drifting. The airframe is moved like the real
+  // thing: the main gear M only ever rolls along the fuselage (never sideways) and the pilot keeps the point C, a short
+  // way ahead of the main gear (TAXC x wheelbase), on the line. So the whole aircraft turns through the bend together, the
+  // nose wheel swings a little wide (judgemental oversteer, as big jets do), the main gear stays near the line, and the
+  // aircraft is straight again soon after the bend: onto the runway or into a stand it arrives lined up, no tail swing.
+  // Sizes are those of the aircraft as drawn (GSC x life size).
+  let h=a.hdg, f=hv(h);
+  const start=D[0], N0=pts[0]; let M=[N0[0]-f[0]*wb,N0[1]-f[1]*wb];
+  /* C starts on the line where the aircraft is: shift the line start to C (keeps the nose where it is) */
+  { const C0=[M[0]+f[0]*dC,M[1]+f[1]*dC]; if(dist(C0,start)>0.5){ const g=[]; const n=Math.ceil(dist(C0,start)/ST); for(let i=0;i<n;i++) g.push([C0[0]+(start[0]-C0[0])*i/n,C0[1]+(start[1]-C0[1])*i/n]); D.unshift(...g); } }
+  const out=[N0.slice()], hd=[h]; let lastN=N0;
+  const nD=D.length, iE=nD-1-Math.round(XT/ST), TAP=wb*1.5/ST;
+  for(let i=1;i<D.length;i++){ const C=D[i], v=[C[0]-M[0],C[1]-M[1]], l=Math.hypot(v[0],v[1])||1;
+    /* last stretch before the stop mark / runway: the pilot steers tighter so the airframe is straight when it stops
+       (C moves closer to the main gear; the main gear just rolls forward along the fuselage, never sideways) */
+    const w=clamp(1-(iE-i)/TAP,0,1), dc=dC-(dC-wb*0.2)*w*w*(3-2*w);
+    M=[C[0]-v[0]/l*dc,C[1]-v[1]*dc/l]; h=brg(M,C); f=hv(h); const N=[M[0]+f[0]*wb,M[1]+f[1]*wb];
+    const past=(N[0]-E[0])*fe[0]+(N[1]-E[1])*fe[1];
+    if(i>D.length-XT/ST-2&&past>=0){ out.push(E.slice()); hd.push(h); break; }   /* the nose wheel has reached the end of the line */
+    if(dist(N,lastN)>=1.5){ out.push(N); hd.push(h); lastN=N; } }
+  if(dist(out.at(-1),E)>0.3){ out.push(E.slice()); hd.push(h); }
+  out.hd=hd; return out; }
 // pushback track of the main gear (Omar 2026-12-08: the push left/right was jerky). The aircraft is driven backwards like
 // the real thing: it starts straight back along its own axis, the tug turns the nose wheel gradually (steering changes
 // smoothly, never in one jump) and the main gear follows a smooth curve onto the taxilane, aiming LH metres further along
@@ -860,7 +876,8 @@ function startPath(a,pts,o){
     if(pts.length>1&&dist(pts[0],pts[1])<0.3) pts.splice(1,1); if(pts.length<2) return;
     // round every corner of the taxi line (fillet ~ the painted turn-in curves): the nose wheel steers through an arc
     // instead of pivoting 90° on a point, and the airframe follows it smoothly
-    if(!o.back&&!o.raw) pts=smoothTaxi(pts,a);
+    /* a line that starts the other way round: the aircraft first turns on the spot (wheelStep), then this path is planned again from there */
+    if(!o.back&&!o.raw){ let k=1; while(k<pts.length-1&&dist(pts[0],pts[k])<12) k++; const rev=!o.noPivot&&dist(pts[0],pts[k])>3&&Math.abs(norm180(brg(pts[0],pts[k])-a.hdg))>100&&cumLen(pts)>3; if(!rev) pts=smoothTaxi(pts,a); }
     // pushback: the main gear can only roll along the fuselage axis, so its track is a smooth arc (radius ~1.6
     // wheelbases, the tug steering the nose) and the heading always follows that track: no sideways sliding
     else if(o.back&&!o.raw){ const q=[pts[0]]; for(let i=1;i<pts.length;i++){ if(dist(q.at(-1),pts[i])>=4||i===pts.length-1) q.push(pts[i]); }
@@ -870,14 +887,16 @@ function startPath(a,pts,o){
   if(o.mode==='taxi'&&a.kind==='ac') a.taxiLt=true;
   if((o.mode==='taxi'||o.mode==='push')&&typeof posShort==='function') a.from=posShort(a);   // Give Way list: "nereden"
   a.path={pts,cum,s:0,spd:o.spd,adj,back:!!o.back,onEnd:o.onEnd,arg:o.arg,o}; a.prevTaxiStatus=o.status; a.hs=null;
-  if(a.kind==='ac'&&!o.back){ a.path.vp=curveSpeeds(pts,cum,wbase(a)*GSC); a.path.vi=0; }
+  if(a.kind==='ac'&&!o.back){ a.path.vp=curveSpeeds(pts,cum,wbase(a)*GSC,pts.hd); a.path.vi=0; }
   if(!o.noGates) a.path.gates=rwyGates(a.path);   // aircraft and vehicles hold short of every runway they enter until cleared (Cross Runway)
   a.mode=o.mode; a.status=o.status||a.status;
 }
 // taxi speed limit (kt) at every point of a path: on a curve the aircraft as the tower draws it (GSC x life size, moving
 // SIMK x sim speed) yaws no faster than ~12°/s, like a real one turning at 8-10 kt; it brakes for the curve ahead in time
-function curveSpeeds(pts,cum,wb){ const n=pts.length, v=new Array(n).fill(99), YAW=12/2*D2R, DEC=0.8;   /* /2: SIMK */
-  for(let i=0;i<n;i++){ let i0=i, i1=i; while(i0>0&&cum[i]-cum[i0]<3) i0--; while(i1<n-1&&cum[i1]-cum[i]<3) i1++;
+function curveSpeeds(pts,cum,wb,hd){ const n=pts.length, v=new Array(n).fill(99), YAW=12/2*D2R, DEC=0.8;   /* /2: SIMK */
+  if(hd&&hd.length===n){ for(let i=0;i<n;i++){ let i0=i, i1=i; while(i0>0&&cum[i]-cum[i0]<3) i0--; while(i1<n-1&&cum[i1]-cum[i]<3) i1++; const ds=cum[i1]-cum[i0]; if(ds<1) continue;   /* planned airframe headings: yaw rate = speed x heading change per metre */
+      const kk=Math.abs(norm180(hd[i1]-hd[i0]))*D2R/ds; if(kk>1e-3) v[i]=Math.max(3,YAW/kk/KT); } }
+  else for(let i=0;i<n;i++){ let i0=i, i1=i; while(i0>0&&cum[i]-cum[i0]<3) i0--; while(i1<n-1&&cum[i1]-cum[i]<3) i1++;
     const im=Math.max(i0,Math.min(i1,i)), a0=im>i0?brg(pts[i0],pts[im]):null, a1=i1>im?brg(pts[im],pts[i1]):null, ds=cum[i1]-cum[i0];
     if(a0==null||a1==null||ds<1) continue; const kk=Math.abs(norm180(a1-a0))*D2R/(ds/2); if(kk>1e-3) v[i]=Math.max(3,YAW/Math.min(kk,1/wb)/KT); }   /* the airframe (main gear trailing a wheelbase behind) yaws at most v/wheelbase */
   for(let i=n-2;i>=0;i--){ const ds=cum[i+1]-cum[i]; v[i]=Math.min(v[i],Math.sqrt(Math.pow(v[i+1]*KT,2)+2*DEC*ds)/KT); }
@@ -922,6 +941,10 @@ function wheelStep(a,P,dt,s0){
     const ahead=pathPos(P,Math.min(P.cum.at(-1),s0+3))[1], dh=norm180(ahead-a.hdg);
     // the airframe turns round a point on the main-gear axle (nose wheel at full steering, inner main gear almost
     // still), never round the nose wheel: the main wheels only roll forward, they don't slide sideways
+    // a planned path (smoothTaxi): the nose wheel runs along it and the airframe has the planned heading there, so the
+    // main gear rolls only along the fuselage, never sideways
+    if(P.pts.hd&&!P.pivot){ const H=P.pts.hd; let i=1; while(i<P.cum.length-1&&P.cum[i]<P.s) i++; const u=clamp((P.s-P.cum[i-1])/((P.cum[i]-P.cum[i-1])||1),0,1);
+      a.hdg=norm360(H[i-1]+norm180(H[i]-H[i-1])*u); const N=pathPos(P,P.s)[0], f=hv(a.hdg); W.N=N; W.M=[N[0]-f[0]*wb*GSC,N[1]-f[1]*wb*GSC]; a.pos=[N[0]-f[0]*no,N[1]-f[1]*no]; return false; }
     if(!(P.o&&P.o.noPivot)&&(P.pivot||Math.abs(dh)>100)&&P.cum.at(-1)-s0>3){ P.s=s0; P.pivot=true;
       // aim: a fixed point on the line one wheelbase + 15 m ahead, chosen once when the turn starts (a moving aim made it wiggle); the airframe turns until it heads that way
       if(!P.pivT){ const e=P.cum.at(-1); let k=P.pts.length-1; for(let i=0;i<P.pts.length;i++) if(P.cum[i]>=Math.min(e,s0+wb+15)){ k=i; break; } P.pivK=k; P.pivT=P.pts[k]; P.pivH=brg(W.N,P.pivT); }
@@ -939,14 +962,14 @@ function wheelStep(a,P,dt,s0){
     if(L<1e-6){ d=hv(a.hdg); L=1; } W.N=N; W.M=[N[0]-d[0]/L*wb*GSC,N[1]-d[1]/L*wb*GSC];
     // the last stretch into a stand or onto the runway: ease the airframe onto the final heading, so it arrives straight
     // on the stand / centreline instead of being snapped round when it stops
-    const ht=P.onEnd==='park'&&STANDS[P.arg]?STANDS[P.arg].hdg:P.onEnd==='lined'&&RW[P.arg]?RW[P.arg].qfu:null, rem=P.cum.at(-1)-P.s, Lb=Math.max(12,wb*GSC*1.6);
+    const ht=P.onEnd==='park'&&STANDS[P.arg]?STANDS[P.arg].hdg:P.onEnd==='lined'&&RW[P.arg]?RW[P.arg].qfu:null, rem=P.cum.at(-1)-P.s, Lb=Math.max(12,wb*GSC*0.6);
     if(ht!=null&&rem<Lb){ const w=1-rem/Lb, q=w*w*(3-2*w), fe=hv(ht), M2=[N[0]-fe[0]*wb*GSC,N[1]-fe[1]*wb*GSC]; W.M=[W.M[0]+(M2[0]-W.M[0])*q,W.M[1]+(M2[1]-W.M[1])*q]; } }
   a.hdg=brg(W.M,W.N); const f=hv(a.hdg); a.pos=[W.N[0]-f[0]*no,W.N[1]-f[1]*no]; return false; }
 // put the aircraft's nose wheel on the runway centreline, aligned with it
 function alignOnRwy(a,E){ const R=RW[E], N=nosePt(a), v=[N[0]-R.thr[0],N[1]-R.thr[1]], s=v[0]*R.u[0]+v[1]*R.u[1];
   a.hdg=R.qfu; a.pos=fromNose(a.type,[R.thr[0]+R.u[0]*s,R.thr[1]+R.u[1]*s],R.qfu); }
 function endPath(a){
-  const P=a.path, v0=a.ias; a.path=null; a.ias=0; if(P.onEnd==='park'||P.onEnd==='lined'){ a.gw=null; a.yieldTo=null; } a.gwWait=null; a.waitFor=null; a.waitMsg=null; a.wl=null;
+  const P=a.path, v0=a.ias; a.path=null; a.ias=0; if(P.onEnd==='park'||P.onEnd==='lined'){ a.gw=null; a.yieldTo=null; a.gwPre=null; } a.gwWait=null; a.waitFor=null; a.waitMsg=null; a.wl=null;
   if(P.onEnd==='park'){ const s=STANDS[P.arg]; a.hdg=s.hdg; a.pos=a.kind==='ac'?fromNose(a.type,s.xy,s.hdg):s.xy.slice(); a.mode='parked'; a.stand=s.id; a.taxiLt=false; a.status='Park '+s.id; toast(`${a.cs} park etti: ${s.id}`); }
   else if(P.onEnd==='lined'){ alignOnRwy(a,P.arg); a.mode='lined'; a.lineEnd=P.arg; a.status='Line-up tamam '+P.arg+', kalkış bekliyor';
     if(a.tkAfterLu){ a.tkAfterLu=false; a.ias=v0; a.toEnd=P.arg; a.mode='tkof'; a.taxiLt=false; a.status='Kalkış koşusu '+P.arg; } }
@@ -1285,7 +1308,7 @@ function cmd(k){
       openLineup(a,id,hn,hd); return; }
     case 'lineupGo': { const {E,id,hn,hd}=a._lu; a.rwy=E;
       const R=RW[E], Nw=nosePt(a), v=[Nw[0]-R.thr[0],Nw[1]-R.thr[1]], s0=clamp(v[0]*R.u[0]+v[1]*R.u[1],0,R.len-300); if(R.len-s0<1500) toast(`Uyarı: bu girişten ${E} için kalan pist ${Math.round(R.len-s0)} m.`);
-      const q=[R.thr[0]+R.u[0]*s0,R.thr[1]+R.u[1]*s0], qd=Math.max(60,2.5*wbase(a)), q2=[q[0]+R.u[0]*qd,q[1]+R.u[1]*qd];
+      const q=[R.thr[0]+R.u[0]*s0,R.thr[1]+R.u[1]*s0], qd=Math.max(60,2.5*wbase(a),2.4*wbase(a)*GSC), q2=[q[0]+R.u[0]*qd,q[1]+R.u[1]*qd];
       a.lineClr=id; a.blocked=null; releaseStopBar((a.hs&&a.hs.hp)||(hn>=0&&hd<len(a)/2+30?NODES[hn].hp:null),a);
       startPath(a,[a.pos.slice(),q,q2],{spd:8,mode:'taxi',onEnd:'lined',arg:E,noGates:true,status:'Line-up '+E}); break; }
     case 'takeoff': {
@@ -1376,7 +1399,7 @@ function setMode(m){ MODE=m; const el=document.getElementById('mode'); canvas.cl
     el.querySelectorAll('[data-gwi]').forEach(i=>i.onchange=()=>{ const v=Math.round(+i.value); if(v>=1) N[i.dataset.gwi]=v; else delete N[i.dataset.gwi]; setMode(m); });
     document.getElementById('rX').onclick=()=>setMode(null);
     document.getElementById('gwC').onclick=()=>{ for(const k in N) delete N[k]; setMode(m); };
-    if(document.getElementById('gwOff')) document.getElementById('gwOff').onclick=()=>{ TR.forEach(t=>{ t.yieldTo=null; t.gwN=null; }); setMode(null); toast('Give Way kaldırıldı'); renderStrips(); renderFMS(); };
+    if(document.getElementById('gwOff')) document.getElementById('gwOff').onclick=()=>{ TR.forEach(t=>{ t.yieldTo=null; t.gwN=null; t.gwPre=null; }); setMode(null); toast('Give Way kaldırıldı'); renderStrips(); renderFMS(); };
     document.getElementById('gwGo').onclick=()=>{ const ids=Object.keys(N).filter(id=>TR.some(t=>t.id===id)), seen={};
       for(const id of ids){ if(seen[N[id]]){ document.getElementById('gwE').textContent=`${N[id]} numarası iki kez verilmiş.`; return; } seen[N[id]]=1; }
       if(ids.length<2){ document.getElementById('gwE').textContent='En az iki uçağa numara ver (1 ve 2).'; return; }
@@ -1504,7 +1527,7 @@ const GWPAIR=new Map(); let GWT=0;
 function gwFirst(a,b,best){
   const inA=best.d<8, inB=best.db<8;
   if(inA!==inB) return inA?a:b;
-  if(a.yieldTo===b.id) return b; if(b.yieldTo===a.id) return a;   // Give Way picked on the map: that pair is fixed
+  if(a.yieldTo===b.id||gwBefore(a,b)) return b; if(b.yieldTo===a.id||gwBefore(b,a)) return a;   // Give Way picked on the map: that pair is fixed
   if(a.gw!=null&&b.gw!=null&&a.gw!==b.gw) return a.gw<b.gw?a:b;
   // numbered before unnumbered, once the numbered one is within 300 m of the crossing (an unnumbered one does not wait for traffic far away)
   if(a.gw!=null&&b.gw==null&&best.d<300) return a; if(b.gw!=null&&a.gw==null&&best.db<300) return b;
@@ -1516,6 +1539,41 @@ function gwFirst(a,b,best){
 // true if b is (through a chain) waiting for a: then a must not wait for b, or nobody moves
 function gwLoop(b,a){ let x=b; for(let i=0;i<10&&x&&x.gwWait;i++){ if(x.gwWait===a.id) return true; x=TR.find(t=>t.id===x.gwWait); } return false; }
 function waitLoop(b,a){ let x=b; for(let i=0;i<10&&x&&x.waitFor&&x.path;i++){ if(x.waitFor===a.id) return true; x=TR.find(t=>t.id===x.waitFor); } return false; }
+// Give Way numbers (Omar 2026-12-10): number 2 NEVER gets ahead of number 1, 3 never ahead of 2 (or 1) ..., however far
+// away the earlier one still is, even when it has stopped. a.gwPre = ids of every earlier number still to pass.
+// The meeting point is searched along the WHOLE remaining routes (both, plus the earlier one's own body); the later one
+// stops 12 m before it and waits there until the earlier one has gone through. Once the earlier one has passed (its
+// remaining route no longer meets mine for 2 s) it is dropped from the list.
+const gwBefore=(a,b)=>!!(a.gwPre&&a.gwPre.includes(b.id));
+function gwRoutePts(b){ const out=[], f=hv(b.hdg), hl=len(b)/2+10;
+  if(b.path||b.tug) for(let d=-hl;d<=hl;d+=6) out.push([[b.pos[0]+f[0]*d,b.pos[1]+f[1]*d],-1,b.hdg]);   /* its body (tail to nose): -1 = "it is here now"; one that has finished its taxi is only an obstacle (spacing above) */
+  if(b.path&&!b.air){ const P=b.path, e=P.cum.at(-1); for(let s=P.s;;s+=6){ const sp=Math.min(e,s), [q,h]=pathPos(P,sp); out.push([q,sp-P.s,P.back?norm360(h+180):h]); if(sp>=e) break; } }
+  else if(b.tug&&b.tug.pts){ const Q=b.tug.pts; for(let i=1;i<Q.length;i++){ const L=dist(Q[i-1],Q[i]), h=brg(Q[i],Q[i-1]); for(let s=0;s<L;s+=6){ const t=s/L; out.push([[Q[i-1][0]+(Q[i][0]-Q[i-1][0])*t,Q[i-1][1]+(Q[i][1]-Q[i-1][1])*t],i,h]); } } }
+  return out; }
+function gwStrict(a,P){
+  if(!a.gwPre||!a.gwPre.length) return null; let res=null; a.gwSeen=a.gwSeen||{};
+  for(const id of a.gwPre.slice()){ const b=TR.find(t=>t.id===id);
+    if(!b||b.air||b.mode==='crash'){ gwDrop(a,id,b); continue; }
+    const thr=0.5*(span(a)+span(b))/2+12, C=40, H=new Map();
+    for(const r of gwRoutePts(b)){ const k=Math.floor(r[0][0]/C)+','+Math.floor(r[0][1]/C); if(!H.has(k)) H.set(k,[]); H.get(k).push(r); }
+    // walk my route; a stretch of it that runs along the earlier one's route counts as one "run". A run that starts where
+    // I already am (I am on its line / in the crossing) or at its body going my way (I follow it) is skipped, and the
+    // search goes on: the first run that starts further ahead is where I must wait (a crossing, a merge, or a place it
+    // comes back to later)
+    let best=null, run=null; const e=P.cum.at(-1);
+    for(let s=P.s+2;;s+=5){ const sp=Math.min(e,s), [q,h]=pathPos(P,sp), cx=Math.floor(q[0]/C), cy=Math.floor(q[1]/C), hh=P.back?norm360(h+180):h; let bb=null;
+      for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++){ const L=H.get((cx+i)+','+(cy+j)); if(!L) continue; for(const r of L){ if(dist(q,r[0])<thr&&(!bb||r[1]<bb[1])) bb=r; } }
+      if(bb){ if(!run){ const d=sp-P.s; run={skip:d<8||(bb[1]<0&&Math.abs(norm180(bb[2]-hh))<35)}; if(!run.skip){ best={d,h:hh,r:bb}; break; } } }
+      else run=null;
+      if(sp>=e) break; }
+    if(!best){ if(a.gwSeen[id]!=null&&GWT-a.gwSeen[id]>2) gwDrop(a,id,b); continue; }
+    a.gwSeen[id]=GWT;
+    const room=best.d-12, v=room<=0.5?0:Math.sqrt(2*1.0*room)/KT;
+    if(!res||v<res.v) res={v,b}; }
+  a.yieldTo=a.gwPre&&a.gwPre.length?a.gwPre.at(-1):null; return res; }
+function gwDrop(a,id,b){ a.gwPre=a.gwPre.filter(x=>x!==id); if(a.gwSeen) delete a.gwSeen[id];
+  if(b&&!b.air&&b.mode!=='crash') toast(`${a.cs}: ${b.cs} geçti`+(a.gwPre.length?'':', devam ediyor'));
+  a.yieldTo=a.gwPre.length?a.gwPre.at(-1):null; if(!a.gwPre.length) a.gwPre=null; renderStrips(); if(a===SEL) renderFMS(); }
 function groundLimit(a,P){
   let lim=null, msg=null, wf=null; const gap0=followGap(a), ahead=aheadPts(P,Math.max(260,gap0*2.2),5);
   for(const b of TR){ if(b===a||!onGround(b)) continue;
@@ -1543,26 +1601,21 @@ function groundLimit(a,P){
     if(lim==null||v<lim){ lim=v; msg=v<0.5?`${csT(b)} önde: bekliyor`:null; wf=v<0.5?b.id:null; } }
   // crossing / merging routes: one goes first (see gwFirst). The one that yields stops ~12 m before the crossing.
   a.gwWait=null; let brk=false;
-  // (the one I give way to: look far along its route, so I wait for it even while it is still far off)
-  for(const b of TR){ if(b===a||!b.path||b.air||b.mode==='crash'||b.frozen||b.mode==='hold-taxi'||b.blocked) continue;
-    const bp=aheadPts(b.path,b.id===a.yieldTo?3000:500,6); let best=null; const thr=0.5*(span(a)+span(b))/2+12;
+  { const g=gwStrict(a,P); if(g){ if(lim==null||g.v<lim) lim=g.v; if(g.v<3){ a.gwWait=g.b.id; wf=g.b.id; msg=`Give way: ${csT(g.b)} (sıra ${g.b.gwN||''}) geçene kadar bekliyor`; brk=true; } } }
+  for(const b of TR){ if(brk) break; if(b===a||!b.path||b.air||b.mode==='crash'||b.frozen||b.mode==='hold-taxi'||b.blocked||gwBefore(a,b)) continue;
+    const bp=aheadPts(b.path,500,6); let best=null; const thr=0.5*(span(a)+span(b))/2+12;
     for(const [q,d,h] of ahead){ if(d<2) continue; for(const [r,db,hb] of bp){ if(dist(q,r)<thr){ best={d,db,h,hb}; break; } } if(best) break; }
     if(!best) continue;
     const hA=pathPos(P,Math.min(P.cum.at(-1),P.s+best.d+30))[1], hB=pathPos(b.path,Math.min(b.path.cum.at(-1),b.path.s+best.db+30))[1];
-    const rel=Math.abs(norm180(hB-hA)); if(rel>120&&b.id!==a.yieldTo) continue;           // nose to nose: handled above (but the one I give way to: wait before the shared stretch)
+    const rel=Math.abs(norm180(hB-hA)); if(rel>120) continue;           // nose to nose: handled above
     if(rel<35&&best.db<2&&best.d>2) continue;                                       // b already on my line ahead: plain following
-    if(b.id===a.yieldTo) a.yLast=GWT;
     if(gwFirst(a,b,best)===a) continue;
     // b goes first, but wait only while it is really coming: moving, about to start, or itself queued behind someone (chain 3 → 2 → 1)
-    const bActive=b.id===a.yieldTo||b.ias>0.3||b.path.s<1||(b.gwWait&&!gwLoop(b,a));
+    const bActive=b.ias>0.3||b.path.s<1||(b.gwWait&&!gwLoop(b,a));
     if(!bActive) continue;
     const room=best.d-12;
     if(room<150){ const v=room<=0.5?0:Math.sqrt(2*1.0*room)/KT; if(lim==null||v<lim) lim=v;
-      if(v<3){ a.gwWait=b.id; wf=b.id; msg=(a.gw!=null&&b.gw!=null)?`Give way: ${csT(b)} (sıra ${b.gw}) geçene kadar bekliyor`:b.gw!=null?`Give way: ${csT(b)} (sıra ${b.gw}) önce geçiyor, bekliyor`:`${csT(b)} geçene kadar bekliyor`; if(b.id===a.yieldTo) msg=`Give way: ${csT(b)} geçene kadar bekliyor`; brk=true; break; } } }
-  // Give Way on the map: done once the other one has gone through (no shared crossing / merge ahead for 2 s)
-  if(a.yieldTo){ const y=TR.find(t=>t.id===a.yieldTo);
-    if(!y||y.air||y.mode==='crash'){ a.yieldTo=null; renderStrips(); }
-    else if(a.yLast!=null&&!brk&&GWT-a.yLast>2){ a.yieldTo=null; a.yLast=null; toast(`${a.cs}: ${y.cs} geçti, devam ediyor`); renderStrips(); if(a===SEL) renderFMS(); } }
+      if(v<3){ a.gwWait=b.id; wf=b.id; msg=(a.gw!=null&&b.gw!=null)?`Give way: ${csT(b)} (sıra ${b.gw}) geçene kadar bekliyor`:b.gw!=null?`Give way: ${csT(b)} (sıra ${b.gw}) önce geçiyor, bekliyor`:`${csT(b)} geçene kadar bekliyor`; brk=true; break; } } }
   a.waitFor=wf;
   if(msg&&a.waitMsg!==msg){ a.waitMsg=msg; a.status=msg; renderStrips(); renderFMS(); } else if(!msg&&a.waitMsg){ a.waitMsg=null; a.status=a.prevTaxiStatus||a.status; renderStrips(); renderFMS(); }
   return lim; }
@@ -1744,8 +1797,8 @@ function startGiveWay(){
 // order = [1, 2, 3 ...]: number N waits for number N-1 at the crossing / merge, then carries on by itself
 setInterval(()=>{ if(!MODE||MODE.k!=='gw') return; document.querySelectorAll('#mode [data-gwd]').forEach(e=>{ const x=TR.find(t=>t.id===e.dataset.gwd); if(x) e.textContent=doingDesc(x); }); },1000);   // live text while the list is open
 function applyGiveWay(O){ if(O.length<2){ toast('En az iki uçak seç: önce geçecek 1, yol verecek 2.'); return; }
-  for(const x of O){ x.yieldTo=null; x.gwN=null; }
-  O.forEach((x,i)=>{ x.gwN=i+1; x.yLast=null; x.blocked=null; if(i) x.yieldTo=O[i-1].id; });
+  for(const x of O){ x.yieldTo=null; x.gwN=null; x.gwPre=null; }
+  O.forEach((x,i)=>{ x.gwN=i+1; x.gwSeen={}; x.blocked=null; if(i){ x.yieldTo=O[i-1].id; x.gwPre=O.slice(0,i).map(y=>y.id); } });   /* N waits for every earlier number, not only N-1 */
   GWPAIR.clear(); setMode(null);
   toast('Give Way: '+O.map((x,i)=>`${i+1}. ${x.cs}`).join(' · ')+` (${O.slice(1).map((x,i)=>`${x.cs} → ${O[i].cs}'e yol verir`).join(', ')})`,6000); renderStrips(); renderFMS(); }
 // airborne sequencing: number N follows number N-1 to the same runway (speed control on approach, base held until the one ahead has turned base)
