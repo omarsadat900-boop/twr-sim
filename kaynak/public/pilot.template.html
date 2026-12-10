@@ -350,6 +350,17 @@
   <div class="acts"><button class="btn" id="acmX">Vazgeç</button><button class="btn pri" id="acmGo">Uygula</button></div>
 </div></div>
 
+<!-- nose direction for an aircraft placed on the ground from the map -->
+<div class="veil" id="dlgNose" hidden><div class="dlg" style="width:min(400px,100%)">
+  <h3>Uçağın burnu hangi yöne baksın?</h3>
+  <div class="hint" id="noseInfo" style="margin-bottom:10px"></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+    <button class="btn pri" id="nose03" type="button" style="padding:14px 8px;font-size:15px;line-height:1.35"></button>
+    <button class="btn pri" id="nose21" type="button" style="padding:14px 8px;font-size:15px;line-height:1.35"></button>
+  </div>
+  <div class="acts"><button class="btn" id="noseX" type="button">Vazgeç</button></div>
+</div></div>
+
 <script>
 const DATA = __DATA__;
 const GEO = __GEO__;
@@ -1759,7 +1770,7 @@ function click(e){
   if(MODE&&MODE.k==='tele'){ const a=MODE.a; let p=w, h=a.hdg; if(!a.air){ const sn=snapGround(w,a.hdg); if(!sn){ toast('Yerdeki uçak/araç taksi yoluna ya da piste en fazla 150 m uzağa konabilir.'); return; } p=a.kind==='ac'?fromNose(a.type,sn.pos,sn.hdg):sn.pos; h=sn.hdg; }
     a.pos=p; a.hdg=h; a.path=null; a.rep=(a.rep||0)+1; if(!a.air){ a.mode='stopped'; a.stand=null; a.ias=0; } a.status='Yeniden konumlandı'; setMode(null); renderStrips(); renderFMS(); return; }
   if(MODE&&MODE.k==='place'){ const [lat,lon]=l2g(w[0],w[1]); const f=MODE.f; document.getElementById(f+'Lat').value=lat.toFixed(5); document.getElementById(f+'Lon').value=lon.toFixed(5); setMode(null);
-    if(f==='a') placeAirDefaults(w); return; }
+    if(f==='a'){ NOSE=null; if(snapGround(w,null)){ $('aAlt').value=ELEV; $('aSpd').value=0; askNose(w,false); } else placeAirDefaults(w); } return; }
   let best=null,bd=18; for(const a of TR){ const q=S(a.pos), d=Math.hypot(q[0]-mx,q[1]-my); if(d<bd){bd=d;best=a;} }
   if(best) select(best);
 }
@@ -1983,7 +1994,7 @@ const LOCHINT={stand:'Uçak park yerinde, motorlar kapalı başlar. IFR uçak ç
   thr:'Uçak pist başında, pist yönüne hizalı ve kalkışa hazır başlar.',
   final:'Uçak pistin uzantısında, seçilen mesafede ve pist yönünde başlar; ILS/görerek finali takip eder, glide path\'e gelince alçalır. İniş için LANDING ver.',
   dir:'Uçak meydan referans noktasından seçilen yönde ve mesafede havada başlar; burnu meydana dönük olur (heading değiştirilebilir).',
-  map:'Haritaya tıkla. Yerdeki uçak en yakın taksi yoluna oturtulur; havadaki uçak tıkladığın yerde, verdiğin heading ile başlar.'};
+  map:'Haritaya tıkla. Meydan içinde (apron, taksi yolu, pist) tıklarsan burnun 03 mü 21 yönüne mi bakacağı sorulur; uçak o çizgiye hizalanır. Havadaki uçak tıkladığın yerde, verdiğin heading ile başlar.'};
 function locUI(){ const v=$('aLoc').value; document.querySelectorAll('#locRow [data-loc]').forEach(l=>l.hidden=!l.dataset.loc.split(' ').includes(v)); $('locHint').textContent=LOCHINT[v];
   if(v==='final'){ const nm=+$('aNm').value||10, R=RW[$('aEnd').value]; $('aAlt').value=Math.round((R.elev+nm*318)/100)*100; { const T=TYPES[$('aType').value]; $('aSpd').value=T.vapp; } $('aHdg').value=Math.round(R.qfu); }
   if(v==='dir'){ const T=TYPES[$('aType').value], b=+$('aDir').value; $('aHdg').value=String(Math.round(norm360(b+180))).padStart(3,'0'); if(+$('aAlt').value<ELEV+1000) $('aAlt').value=Math.round((ELEV+3000)/100)*100; if(+$('aSpd').value<T.vmin) $('aSpd').value=Math.min(T.vmax,T.vapp+20); }
@@ -1999,6 +2010,21 @@ function placeAirDefaults(w){ const d=dist(w,ARP)/NM, T=TYPES[$('aType').value];
   $('aHdg').value=String(Math.round(norm360(brg(w,ARP)))||360).padStart(3,'0');
   $('locHint').textContent=`Meydandan ${d.toFixed(1)} NM. Havada başlar: irtifa, hız ve meydana dönük heading dolduruldu (değiştirebilirsin).`; }
 $('aPick').onclick=()=>{ setMode({k:'place',f:'a'}); };
+// ground pick: ask whether the nose faces the runway 03 or the runway 21 direction, then snap along that taxiway/runway line
+var NOSE=null, NOSEGO=false, NOSEH=[0,180];
+const Q03=RW['03R'].qfu;
+function askNose(w,go){ const s3=snapGround(w,Q03); if(!s3) return false; const s2={hdg:norm360(s3.hdg+180)}; NOSEH=[s3.hdg,s2.hdg];
+  const perp=Math.abs(norm180(s3.hdg-Q03))>60;
+  $('nose03').innerHTML=`03 yönüne<br><small>burun ${pad3(Math.round(s3.hdg)||360)}°</small>`;
+  $('nose21').innerHTML=`21 yönüne<br><small>burun ${pad3(Math.round(s2.hdg)||360)}°</small>`;
+  $('noseInfo').textContent=perp?'Bu taksi yolu piste dik. "03 yönüne" burnu 03 pist başı tarafına, "21 yönüne" 21 pist başı tarafına çevirir; uçak taksi yolu çizgisine hizalanır.':'Uçak bulunduğu taksi yolu ya da pist çizgisine hizalanır. 03 yönü kuzeydoğu, 21 yönü güneybatı.';
+  NOSEGO=!!go; $('dlgNose').hidden=false; return true; }
+function setNose(k){ NOSE=NOSEH[k]; $('dlgNose').hidden=true; $('aHdg').value=pad3(NOSE);
+  $('locHint').textContent=`Yerde başlar, burnu ${k?'21':'03'} yönüne (${$('aHdg').value}°). Ekle'ye bas.`;
+  if(NOSEGO){ NOSEGO=false; $('aGo').onclick(); } }
+$('nose03').onclick=()=>setNose(0); $('nose21').onclick=()=>setNose(1);
+$('noseX').onclick=()=>{ $('dlgNose').hidden=true; NOSEGO=false; };
+$('aLat').addEventListener('input',()=>NOSE=null); $('aLon').addEventListener('input',()=>NOSE=null);
 $('vPick').onclick=()=>{ setMode({k:'place',f:'v'}); };
 function readPos(f){ const lat=parseFloat($(f+'Lat').value), lon=parseFloat($(f+'Lon').value); if(!isFinite(lat)||!isFinite(lon)) return null; return g2l(lat,lon); }
 // nearest point on the taxi/runway centrelines (for ground placement)
@@ -2035,10 +2061,10 @@ $('aGo').onclick=()=>{
     const v=hv(b); a=addAircraft({...base,pos:[ARP[0]+v[0]*nm*NM,ARP[1]+v[1]*nm*NM],hdg,alt,spd}); a.status=`${nm} NM ${$('aDir').selectedOptions[0].text}`; }
   else { const pos=readPos('a'); if(!pos){ err.textContent='Haritadan seç ya da LAT/LON yaz.'; return; }
     if(alt>ELEV+50){ { const er=speedError({air:true,perf:TYPES[base.type]},spd); if(er){ err.textContent=er; return; } } if(alt>TYPES[base.type].ceil){ err.textContent=`${TYPES[base.type].name} için en yüksek irtifa ${TYPES[base.type].ceil} ft.`; return; } a=addAircraft({...base,pos,hdg,alt,spd}); }
-    else { const sn=snapGround(pos,hdg); if(!sn){ err.textContent='Bu nokta taksi yolu ya da piste çok uzak (150 m üstü). Daha yakın bir yere tıkla.'; return; }
+    else { if(NOSE==null&&askNose(pos,true)) return; const sn=snapGround(pos,NOSE!=null?NOSE:hdg); if(!sn){ err.textContent='Bu nokta taksi yolu ya da piste çok uzak (150 m üstü). Daha yakın bir yere tıkla.'; return; }
       a=addAircraft({...base,pos:fromNose(base.type,sn.pos,sn.hdg),hdg:sn.hdg,alt:ELEV,spd:0}); } }
   toast(`${a.cs} eklendi`); renderStrips(); renderFMS();
-  $('aCs').value=''; $('aSsr').value=''; $('aEta').value=''; $('aRfl').value='';
+  $('aCs').value=''; $('aSsr').value=''; $('aEta').value=''; $('aRfl').value=''; NOSE=null;
 };
 $('vAdd').onclick=()=>{ const cs=$('vCs').value.trim(), pos=readPos('v'), err=$('vErr'); err.textContent='';
   if(!cs){ err.textContent='Callsign gerekli.'; return; } if(!pos){ err.textContent='Konum gerekli: LAT/LON yaz ya da haritadan seç.'; return; }
