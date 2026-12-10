@@ -33,6 +33,8 @@ async function setPassword(u,pw){ u.salt=crypto.randomBytes(16).toString('hex');
 async function checkPassword(u,pw){ if(!u||!u.hash) return false; const h=await hashPw(pw,u.salt);
   return crypto.timingSafeEqual(Buffer.from(h,'hex'),Buffer.from(u.hash,'hex')); }
 
+// a fixed fake account: an unknown e-mail is checked against it so it costs the same time as a real one
+const DUMMY={salt:'00000000000000000000000000000000',hash:'0'.repeat(128)};
 const get=email=>users.get(String(email||'').toLowerCase());
 const all=()=>[...users.values()];
-module.exports={load,get,all,put,del,setPassword,checkPassword};
+module.exports={DUMMY,load,get,all,put,del,setPassword,checkPassword};
