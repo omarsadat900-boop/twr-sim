@@ -10,10 +10,33 @@ const TYPES={'.html':'text/html; charset=utf-8','.js':'application/javascript','
 const json=(res,code,o,h)=>{ res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store',...h}); res.end(JSON.stringify(o)); };
 const me=s=>s?{email:s.email,name:s.name,owner:s.owner,rank:s.rank||0}:null;
 const pageRole=u=>/pilot/i.test(u)?'pilot':'atc';
-function readBody(req,cb){ let b=''; req.on('data',d=>{ b+=d; if(b.length>1e5) req.destroy(); }); req.on('end',()=>{ try{ cb(JSON.parse(b||'{}')); }catch(e){ cb({}); } }); }
+function readBody(req,cb){ let b=''; req.on('data',d=>{ b+=d; if(b.length>1e5) req.destroy(); }); req.on('end',()=>{ try{ const o=JSON.parse(b||'{}'); cb(o&&typeof o==='object'&&!Array.isArray(o)?o:{}); }catch(e){ cb({}); } }); }
+
+// ---- security headers on every answer ----
+// CSP: scripts only from this site (plus Google's "I'm not a robot"), no framing (stops click-jacking of the owner buttons),
+// connections only back to this site. Inline scripts stay allowed because the pages are built that way.
+const CSP=["default-src 'self'","script-src 'self' 'unsafe-inline' https://www.google.com https://www.gstatic.com https://www.recaptcha.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com","font-src 'self' data: https://fonts.gstatic.com","img-src 'self' data: blob:",
+  "media-src 'self' blob: data:","worker-src 'self' blob:","frame-src https://www.google.com https://www.recaptcha.net",
+  "frame-ancestors 'none'","base-uri 'self'","form-action 'self'","object-src 'none'"].join('; ');
+function secHeaders(req,res){
+  res.setHeader('Content-Security-Policy',CSP+"; connect-src 'self' data: blob: "+(AUTH.isSecure(req)?'wss://':'ws://')+String(req.headers.host||'').replace(/[^\w.:\-\[\]]/g,''));
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Referrer-Policy','same-origin');
+  res.setHeader('Permissions-Policy','microphone=(self), camera=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
+  if(AUTH.isSecure(req)) res.setHeader('Strict-Transport-Security','max-age=31536000');
+}
+// a request that changes something (sign-in, register, game socket) must come from this site's own pages
+function sameOrigin(req){ const o=req.headers.origin; if(!o) return true;      // browsers always send Origin on these; tools that don't can't carry a victim's cookie
+  try{ return new URL(o).host===String(req.headers.host||''); }catch(e){ return false; } }
 
 const GZ=new Map();
 const server=http.createServer((req,res)=>{
+  secHeaders(req,res);
+  if(req.method!=='GET'&&req.method!=='HEAD'&&req.method!=='POST'){ res.writeHead(405); return res.end(); }
+  if(req.method==='POST'&&!sameOrigin(req)) return json(res,403,{error:'origin'});
   let u; try{ u=decodeURIComponent((req.url||'/').split('?')[0]); }catch(e){ res.writeHead(400); return res.end(); }
   if(u==='/') u='/index.html';
   if(u==='/health'){ res.writeHead(200); return res.end('ok'); }
@@ -30,7 +53,7 @@ const server=http.createServer((req,res)=>{
       catch(e){ console.log('login:',e.message); json(res,500,{error:'server'}); } });
   if(u==='/auth/logout'&&req.method==='POST') return json(res,200,{ok:true},{'Set-Cookie':AUTH.clearCookie(AUTH.isSecure(req))});
   const f=path.join(PUB,path.normalize(u).replace(/^(\.\.[\/\\])+/,''));
-  if(!f.startsWith(PUB)) { res.writeHead(403); return res.end(); }
+  if(!f.startsWith(PUB+path.sep)||/[\/\\]\./.test(f.slice(PUB.length))||f.includes('\0')) { res.writeHead(403); return res.end(); }   // nothing outside public/, no hidden files
   // ---- game pages: owners go straight in, everyone else needs an approval for this role ----
   const game=path.extname(f)==='.html'&&path.basename(f)!=='index.html';
   const gated=game&&AUTH.ENABLED;
@@ -49,14 +72,26 @@ const server=http.createServer((req,res)=>{
       if(!gz) return send(b); zlib.gzip(b,{level:6},(e3,z)=>{ if(e3) return send(b); GZ.set(key,{tag,b:z}); send(z); }); }); });
 });
 
-const wss=new WebSocketServer({noServer:true}), gss=new WebSocketServer({noServer:true});
+// message size caps: the game socket carries the traffic picture (small JSON), the gate socket only short commands
+const wss=new WebSocketServer({noServer:true,maxPayload:512*1024}), gss=new WebSocketServer({noServer:true,maxPayload:16*1024});
+const MAX_CONN=120, MAX_CONN_PER_ACCOUNT=8;
+const connCount=email=>[...clients.values()].filter(c=>c.sess&&c.sess.email===email).length;
 server.on('upgrade',(req,sock,head)=>{
+  sock.on('error',()=>{});
   const p=(req.url||'').split('?')[0], target=p==='/ws'?wss:p==='/gate'&&AUTH.ENABLED?gss:null;
   const s=AUTH.ENABLED?AUTH.session(req):null;
-  if(!target||(AUTH.ENABLED&&!s)){ sock.write('HTTP/1.1 '+(target?'401 Unauthorized':'404 Not Found')+'\r\n\r\n'); return sock.destroy(); }
+  // another website can't open a socket with a visitor's cookie: the page must be one of ours
+  const no=!target?'404 Not Found':!sameOrigin(req)?'403 Forbidden':(AUTH.ENABLED&&!s)?'401 Unauthorized'
+    :(wss.clients.size+gss.clients.size>=MAX_CONN*2||(target===wss&&s&&connCount(s.email)>=MAX_CONN_PER_ACCOUNT))?'503 Service Unavailable':'';
+  if(no){ sock.write('HTTP/1.1 '+no+'\r\n\r\n'); return sock.destroy(); }
   target.handleUpgrade(req,sock,head,ws=>target.emit('connection',ws,req,s));
 });
-gss.on('connection',(ws,req,s)=>AUTH.gateConnection(ws,s));
+// flood brake: a socket that sends more than ~80 messages a second for a few seconds is closed
+function flood(ws,perSec){ let tokens=perSec*4, last=Date.now();
+  return ()=>{ const now=Date.now(); tokens=Math.min(perSec*4,tokens+(now-last)/1000*perSec); last=now;
+    if(--tokens<0){ try{ ws.close(1008,'too many messages'); }catch(e){} return true; } return false; }; }
+// a broken frame from a client must never crash the server: socket errors are swallowed and the socket closes
+gss.on('connection',(ws,req,s)=>{ ws.on('error',()=>{}); const fl=flood(ws,20); ws.on('message',()=>fl()); AUTH.gateConnection(ws,s); });
 const clients=new Map();            // id -> {ws,id,name,role,admin,canTalk,muted}
 const floor={radio:null,phone:null};
 let lastState={wx:null,traffic:{}}, nextId=1;
@@ -88,8 +123,12 @@ function release(c,ch){ for(const k of ch?[ch]:Object.keys(floor)) if(floor[k]==
 wss.on('connection',(ws,req,sess)=>{
   const c={sess,ws,id:String(nextId++),name:'?',role:'atc',admin:false,canTalk:true,canControl:true,muted:false,alive:true};
   ws.on('pong',()=>c.alive=true);
+  ws.on('error',()=>{});
+  const fl=flood(ws,80);
   ws.on('message',raw=>{
+    if(fl()) return;
     let m; try{ m=JSON.parse(raw); }catch(e){ return; }
+    if(!m||typeof m!=='object') return;
     if(m.t!=='hello'&&!clients.has(c.id)) return;      // nothing is relayed before a successful hello
     if(m.t==='hello'&&clients.has(c.id)) return;
     switch(m.t){
@@ -110,7 +149,7 @@ wss.on('connection',(ws,req,sess)=>{
         send(c,{t:'welcome',id:c.id,admin:c.admin,peers:peerList(),floor,state:lastState});
         all({t:'join',peer:{id:c.id,name:c.name,role:c.role}},c); pushPeers(); break; }
       case 'state': if(c.role==='pilot'&&c.canControl&&m.state){ if(m.state.wx) lastState.wx=m.state.wx; if(m.state.traffic) lastState.traffic[c.id]=m.state.traffic; all({t:'state',from:c.id,state:m.state},c); } break;
-      case 'cmd': if(c.canControl) all({t:'cmd',from:c.id,cmd:m.cmd},c); break;            // pilot-to-pilot aircraft commands
+      case 'cmd': if(c.role==='pilot'&&c.canControl) all({t:'cmd',from:c.id,cmd:m.cmd},c); break;            // pilot-to-pilot aircraft commands
       case 'ptt': {
         const ch=m.ch==='phone'?'phone':'radio';
         if(m.on){ if(floor[ch]&&floor[ch]!==c.id){ send(c,{t:'deny',ch,why:'busy'}); break; }
@@ -118,7 +157,7 @@ wss.on('connection',(ws,req,sess)=>{
           floor[ch]=c.id; all({t:'floor',ch,holder:c.id}); }
         else release(c,ch);
         break; }
-      case 'rtc': { const to=clients.get(String(m.to)); if(to) send(to,{t:'rtc',from:c.id,data:m.data}); break; }
+      case 'rtc': { const to=clients.get(String(m.to)); if(to&&to!==c&&m.data&&typeof m.data==='object') send(to,{t:'rtc',from:c.id,data:m.data}); break; }
       case 'admin': if(AUTH.ENABLED?c.sess.owner:c.admin) adminOp(m,c.sess); break;
     }
   });
