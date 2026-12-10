@@ -1328,16 +1328,18 @@ function gwStrict(a,P){
     if(!b||b.air||b.mode==='crash'){ gwDrop(a,id,b); continue; }
     const thr=0.5*(span(a)+span(b))/2+12, C=40, H=new Map();
     for(const r of gwRoutePts(b)){ const k=Math.floor(r[0][0]/C)+','+Math.floor(r[0][1]/C); if(!H.has(k)) H.set(k,[]); H.get(k).push(r); }
-    let best=null; const e=P.cum.at(-1);
-    for(let s=P.s+2;;s+=5){ const sp=Math.min(e,s), [q,h]=pathPos(P,sp), cx=Math.floor(q[0]/C), cy=Math.floor(q[1]/C);
-      for(let i=-1;i<=1&&!best;i++) for(let j=-1;j<=1;j++){ const L=H.get((cx+i)+','+(cy+j)); if(!L) continue; let bb=null;
-        for(const r of L){ const dd=dist(q,r[0]); if(dd<thr&&(!bb||r[1]<bb[1])) bb=r; } if(bb){ best={d:sp-P.s,h:P.back?norm360(h+180):h,r:bb}; break; } }
-      if(best||sp>=e) break; }
-    // no meeting point left, or it is only the earlier one's own body ahead of me going my way (plain following, handled by the spacing above)
-    const follow=best&&best.r[1]<0&&Math.abs(norm180(best.r[2]-best.h))<35;
-    if(!best||follow){ if(a.gwSeen[id]!=null&&GWT-a.gwSeen[id]>2) gwDrop(a,id,b); continue; }
+    // walk my route; a stretch of it that runs along the earlier one's route counts as one "run". A run that starts where
+    // I already am (I am on its line / in the crossing) or at its body going my way (I follow it) is skipped, and the
+    // search goes on: the first run that starts further ahead is where I must wait (a crossing, a merge, or a place it
+    // comes back to later)
+    let best=null, run=null; const e=P.cum.at(-1);
+    for(let s=P.s+2;;s+=5){ const sp=Math.min(e,s), [q,h]=pathPos(P,sp), cx=Math.floor(q[0]/C), cy=Math.floor(q[1]/C), hh=P.back?norm360(h+180):h; let bb=null;
+      for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++){ const L=H.get((cx+i)+','+(cy+j)); if(!L) continue; for(const r of L){ if(dist(q,r[0])<thr&&(!bb||r[1]<bb[1])) bb=r; } }
+      if(bb){ if(!run){ const d=sp-P.s; run={skip:d<8||(bb[1]<0&&Math.abs(norm180(bb[2]-hh))<35)}; if(!run.skip){ best={d,h:hh,r:bb}; break; } } }
+      else run=null;
+      if(sp>=e) break; }
+    if(!best){ if(a.gwSeen[id]!=null&&GWT-a.gwSeen[id]>2) gwDrop(a,id,b); continue; }
     a.gwSeen[id]=GWT;
-    if(best.d<8) continue;   /* my nose is already in the crossing (given the number too late): clear it, never stop inside */
     const room=best.d-12, v=room<=0.5?0:Math.sqrt(2*1.0*room)/KT;
     if(!res||v<res.v) res={v,b}; }
   a.yieldTo=a.gwPre&&a.gwPre.length?a.gwPre.at(-1):null; return res; }
