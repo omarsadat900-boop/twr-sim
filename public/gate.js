@@ -118,7 +118,7 @@
       const ops=!canManage?`<span style="color:#9fb3c8;font-size:12px">${p.rank===1?'En yüksek yetki':'Sahip'}</span>`:`
         <button data-op="talk" data-id="${p.id}" data-v="${p.canTalk?0:1}" class="${p.canTalk?'on':'off'}" title="Konuşma yetkisi">${p.canTalk?'🎙 Konuşabilir':'🔇 Konuşamaz'}</button>
         ${pilot?`<button data-op="control" data-id="${p.id}" data-v="${p.canControl?0:1}" class="${p.canControl?'on':'off'}" title="Trafik ve hava durumunu değiştirme yetkisi">${p.canControl?'✎ Değiştirebilir':'👁 Sadece izler'}</button>`:''}
-        <button data-op="kick" data-id="${p.id}" data-v="1" class="kick" title="Oturumdan çıkar${p.owner?'':', girme iznini geri al'}">Çıkar</button>`;
+        <button data-op="kick" data-id="${p.id}" data-v="1" class="kick" title="Dersten çıkarır${p.owner?'':', girme iznini geri alır (tekrar girmek için yeniden izin ister)'}">Dersten çıkar</button>`;
       return `<div class="row"><div class="nm"><b class="pn" data-pid="${p.id}" title="Yetki menüsü">${esc(p.name)}</b><span class="tag${p.owner?' own':''}">${p.owner?ownerTag(p.rank)+' · '+(pilot?'PILOT':'ATC'):pilot?'PILOT':'ATC'}</span>${p.talking?' 🔴':''}<small>${esc(p.email||'')}</small></div><div class="ops">${ops}</div></div>`; }).join('');
     const accRows=accounts.map(a=>{ const pending=a.status==='pending';
       const E=esc(a.email), head=myRank===1;
@@ -154,7 +154,7 @@
                                :'<button class="g" data-op="control" data-v="1">✎ Yetki ver <small>(trafik ve havayı yönetir)</small></button>';
       h+=p.canTalk?'<button class="r" data-op="talk" data-v="0">🔇 Konuşma yetkisini al</button>':'<button class="g" data-op="talk" data-v="1">🎙 Konuşma yetkisi ver</button>';
       h+=p.muted?'<button class="g" data-op="mute" data-v="0">🔈 Sesini aç</button>':'<button data-op="mute" data-v="1">🔈 Sesini kes</button>';
-      h+=`<button class="r" data-op="kick" data-v="1">⛔ Çıkar${pilot?' (pilot girişini kapat)':''}</button>`;
+      h+=`<button class="r" data-op="kick" data-v="1">⛔ Dersten çıkar <small>(tekrar girmek için izin ister)</small></button>`;
     }
     pm.innerHTML=h; document.body.appendChild(pm);
     pm.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>{
@@ -165,6 +165,10 @@
     pm.style.top=(r.bottom+6+H>innerHeight?Math.max(8,r.top-H-6):r.bottom+6)+'px'; }
   addEventListener('pointerdown',e=>{ if(pm&&!pm.contains(e.target)) closeMenu(); },true);
   addEventListener('keydown',e=>{ if(e.key==='Escape') closeMenu(); });
+  // people this owner may manage (not themselves, not a higher or equal owner), and "everyone quiet / everyone back" in one tap
+  const manageable=()=>list.filter(p=>!(hi&&p.email===hi.email)&&(!p.owner||(p.rank&&myRank&&myRank<p.rank)));
+  api.manageable=()=>myRank?manageable():[];
+  api.muteAll=v=>{ if(!myRank) return; manageable().filter(p=>!!p.muted!==!!v).forEach(p=>api.send({t:'admin',op:'mute',id:p.id,v:!!v})); };
   api.personMenu=(id,anchor)=>{ if(!myRank) return false; personMenu(id,anchor); return true; };
   Object.defineProperty(api,'isOwner',{get:()=>!!myRank});
   // ---------- guests: what they may do ----------
