@@ -96,7 +96,7 @@
     const txt=m.ok===true?`Onaylandı (${esc(m.by)}).`:m.ok===false?`Reddedildi (${esc(m.by)}).`:m.why==='timeout'?'İstek zaman aşımına uğradı.':'İstek geri çekildi.';
     el.classList.add('done'); el.innerHTML=`<p>${txt}</p>`; setTimeout(()=>el.remove(),3000); }
   function ended(){ const v=document.createElement('div'); v.id='twrgate-end';
-    v.innerHTML='<div><p style="font-size:20px;font-weight:600;margin:0 0 8px">Oturumun sona erdi</p><p style="margin:0">Bir sahip seni oturumdan çıkardı. Giriş sayfasına dönülüyor…</p></div>';
+    v.innerHTML='<div><p style="font-size:20px;font-weight:600;margin:0 0 8px">Oturumun sona erdi</p><p style="margin:0">Dersten çıkarıldın. Giriş sayfasına dönülüyor…</p></div>';
     document.body.appendChild(v); setTimeout(()=>location.href='/',3000); }
 
   // ---------- owners: permission panel ----------
