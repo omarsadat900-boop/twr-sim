@@ -76,3 +76,15 @@ detay sayfaları ECC ile hizalandı). Sadece referans için; yollar eski ortama 
 - Kulede uçaklar 2× çiziliyor; park eden uçağın kuyruğu taksi hattına taşıyordu. `tools/stand_fwd.py` her park yerinin durma noktasını
   burun yönünde apron kenarına / binaya / köprü rotundasına / öndeki taksi yoluna kadar olan boşluğa göre öne aldı (79 park yeri) ve
   giriş çizgisini uzattı. `stands[].ext` = durma çizgisinin önündeki boyalı devam çizgisinin uzunluğu (kule). Betiği ikinci kez çalıştırma.
+
+## Güncelleme 2026-12-10 (park, direk, taksi, bekleme, pist kenarı)
+- `tools/stand_fwd2.py` (bir kez çalıştırıldı, tekrar çalıştırma): 201 sırasına geri alındı, 701 giriş çizgisi düz; yeri olan park sıraları
+  (aynı apron + aynı yön) birlikte öne alındı, gerekirse önlerine apron betonu eklendi (`pavement` sonuna). Engeller: binalar, surround.json
+  hangarları (`tools/surr_obst.py`), köprüler, öndeki taksi yolu, pist.
+- Kanat çakışması: uçaklar 2× kaldı (Ömer). Pilot ekranında `standBlocker()`: yanındaki dolu/dolacak parkla 2× gövde dikdörtgeni çakışan park kapalı
+  (ekleme formu, taksi-park, süs uçakları).
+- Direkler: `tools/masts.py` → `masts` (her park önünde bir direk; taksi yolu ekseninden ≥40 m, GA taxilane ≥32 m, pistten ≥150 m).
+  Apron 4 köprülü 103–120'nin direkleri köprü yanında. surround.json'daki meydan içi OSM direkleri silindi.
+- Taksi: TWYW 3.2 (tower + pavemask.py), pavemask köşe yarıçapı 55 m; kavşak ve kırılmalarda sarı kavisli çizgiler (sadece çizim).
+- Ara bekleme noktaları eklendi: A3IHP, D2IHP2 (D2 üstünde; eski D2IHP D üstünde), ACIHP, ABIHP2. Kulede ara bekleme çizgisi 1.2 m.
+- Pist şeritleri (150 m) kulede keskin kuru çimen/toprak dokusu, pist kenarında toprak omuz.
