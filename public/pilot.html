@@ -185,6 +185,12 @@
   #npEd input{flex:1;min-width:0;font:700 16px ui-monospace,Menlo,monospace;padding:5px 7px;border:1px solid var(--line2);border-radius:6px;background:var(--bg);color:#fff}
   #npEd button{border:1px solid var(--line2);background:var(--panel2);color:#fff;border-radius:6px;padding:5px 8px;cursor:pointer;font-size:12px} #npEd button.pri{background:var(--acc);border-color:var(--acc)} #npEd button.on{background:#1f7a3a;border-color:#1f7a3a}
   #npEd .hint{margin:0}
+  /* heading compass (click the blue/brown attitude area of the PFD) */
+  #hdgRose{position:fixed;z-index:60;background:#0c1729;border:1px solid #5aa0c4;border-radius:10px;padding:8px;box-shadow:0 10px 30px rgba(0,0,0,.65);display:flex;flex-direction:column;gap:6px;width:252px;user-select:none}
+  #hdgRose b{font-size:12px} #hdgRose canvas{width:236px;height:236px;touch-action:none;cursor:grab;display:block;margin:0 auto} #hdgRose canvas.drag{cursor:grabbing}
+  #hdgRose .rv{font:700 13px ui-monospace,Menlo,monospace;text-align:center;min-height:18px}
+  #hdgRose .row{display:flex;gap:6px} #hdgRose button{flex:1;border:1px solid var(--line2);background:var(--panel2);color:#fff;border-radius:6px;padding:6px 8px;cursor:pointer;font-size:12px} #hdgRose button.pri{background:var(--acc);border-color:var(--acc)}
+  #hdgRose .hint{margin:0;font-size:10.5px}
   @media (max-width:1200px){ #body{grid-template-columns:280px 1fr 300px} #top .hint2{display:none} }
   /* right column (Uçak ekle + Meteoroloji) can be minimised so the map gets wider */
   .minb{height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--line2);background:var(--panel2);color:#cfe3f5;font:600 11px system-ui;letter-spacing:0;text-transform:none;cursor:pointer;white-space:nowrap} .minb:hover{background:#1a2e4b}
@@ -270,6 +276,7 @@
       <div id="np" hidden><div id="npH"><span id="npT">FMS</span><span class="sp"></span><button id="npEdit" type="button" title="İkonların sırasını değiştir">✎ Sıra</button><button id="npReset" type="button" hidden>Varsayılan</button><button id="npX" type="button" title="Paneli kapat">✕</button></div>
         <div id="npR"><div id="npF"></div><div id="npI"></div><div id="npPf"><div id="npVb" hidden><button data-vd="-5" type="button">− 5</button><button data-vd="0" type="button">Hız gir</button><button data-vd="5" type="button">+ 5</button></div></div><div id="npS"></div></div>
         <div id="npEd" hidden></div></div>
+      <div id="hdgRose" hidden></div>
       <div class="ov" id="scale"></div>
       <div class="ov" id="maphint">Tekerlek / trackpad: zoom · Sürükle: kaydır · Uçağa tıkla: seç · Seçili uçağa çift tıkla: Reposition</div>
       <div class="ov" id="toast" style="opacity:0"></div>
@@ -2730,6 +2737,60 @@ const pfdZone=e=>{ const r=pfd.getBoundingClientRect(), x=(e.clientX-r.left)*pfd
 pfd.addEventListener('click',e=>{ if(!NEWP) return; const z=pfdZone(e); if(z) openEd(z); });
 pfd.addEventListener('mousemove',e=>{ if(!NEWP) return; const z=pfdZone(e); pfd.style.cursor=z?'pointer':'default';
   $('icname').textContent=z==='spd'?'Hız: tıkla, istediğin hızı yaz':z==='alt'?'İrtifa: tıkla, istediğin irtifayı yaz':z==='hdg'?'Heading: tıkla, yön yaz (sola / sağa)':''; });
+
+// ---------- heading compass (Omar 2026-12-10): click the blue/brown attitude area of an airborne aircraft's PFD ----------
+// A 360° rose opens with an arrow on the current heading. Drag the arrow to the new heading and press Uygula.
+// The turn goes the way the arrow was dragged: clockwise = right, counter-clockwise = left (even past 180°).
+// The typed heading in the panel stays as it was.
+const rose=$('hdgRose'); let RZ=null;
+const attZone=e=>{ const r=pfd.getBoundingClientRect(), x=(e.clientX-r.left)*pfd.width/r.width, y=(e.clientY-r.top)*pfd.height/r.height;
+  return x>58&&x<pfd.width-58&&y>10&&y<pfd.height-44; };
+function closeRose(){ rose.hidden=true; RZ=null; }
+function openRose(a){ if(!a||a.kind!=='ac') return; if(!a.air){ toast('Heading sadece havada verilir.'); return; } closeEd();
+  const h0=Math.round(norm360(a.hdg))%360;
+  RZ={a,h0,ang:h0,cum:0,drag:false};
+  rose.innerHTML=`<b>${a.cs} · Heading (pusula)</b><canvas id="rzC" width="472" height="472"></canvas><div class="rv" id="rzV"></div>
+    <div class="hint">Oku tut, yeni yöne çevir. Saat yönünde çevirirsen sağa, ters yönde çevirirsen sola döner.</div>
+    <div class="row"><button id="rzX" type="button">Vazgeç</button><button id="rzGo" class="pri" type="button">Uygula</button></div><div class="err" id="rzE" style="margin:0"></div>`;
+  const r=pfd.getBoundingClientRect(), W=252, H=360;
+  rose.style.left=clamp(r.left+r.width/2-W/2,4,innerWidth-W-4)+'px'; rose.style.top=clamp(r.bottom+6>innerHeight-H?r.top-H-6:r.bottom+6,4,Math.max(4,innerHeight-H-4))+'px';
+  rose.hidden=false; const c=$('rzC');
+  const angOf=e=>{ const b=c.getBoundingClientRect(); return norm360(Math.atan2(e.clientX-(b.left+b.width/2),-(e.clientY-(b.top+b.height/2)))*57.2958); };
+  const moveTo=(ang,snap)=>{ const q=snap?Math.round(ang/5)*5:Math.round(ang); const d=norm180(q-RZ.ang); RZ.cum=clamp(RZ.cum+d,-355,355); RZ.ang=norm360(RZ.h0+RZ.cum); drawRose(); };
+  c.addEventListener('pointerdown',e=>{ if(!RZ) return; RZ.drag=true; c.classList.add('drag'); c.setPointerCapture(e.pointerId); moveTo(angOf(e),!e.shiftKey); });
+  c.addEventListener('pointermove',e=>{ if(!RZ||!RZ.drag) return; moveTo(angOf(e),!e.shiftKey); });
+  const up=()=>{ if(RZ) RZ.drag=false; c.classList.remove('drag'); }; c.addEventListener('pointerup',up); c.addEventListener('pointercancel',up);
+  $('rzX').onclick=closeRose;
+  $('rzGo').onclick=()=>{ if(!RZ) return; const a=RZ.a, n=Math.round(RZ.ang)%360||360, turn=Math.round(RZ.cum);
+    if(Math.abs(turn)<1){ $('rzE').textContent='Oku yeni yöne çevir.'; return; }
+    const er=setHdg(a,n,turn>0?'R':'L'); if(er){ $('rzE').textContent=er; return; }
+    toast(`${a.cs} turn ${turn>0?'right':'left'} heading ${pad3(n)}`); closeRose(); renderStrips(); renderFMS(); };
+  drawRose(); }
+function drawRose(){ if(!RZ||rose.hidden) return; const c=$('rzC'); if(!c) return; const g=c.getContext('2d'), S=c.width, cx=S/2, cy=S/2, R=S/2-34;
+  const P=(deg,rr)=>[cx+Math.sin(deg*D2R)*rr, cy-Math.cos(deg*D2R)*rr];
+  g.clearRect(0,0,S,S); g.fillStyle='#08111f'; g.beginPath(); g.arc(cx,cy,R+30,0,7); g.fill();
+  g.strokeStyle='#3b5b78'; g.lineWidth=2; g.beginPath(); g.arc(cx,cy,R,0,7); g.stroke();
+  for(let d=0;d<360;d+=5){ const L=d%30===0?22:d%10===0?14:8, A=P(d,R), B=P(d,R-L); g.strokeStyle=d%30===0?'#e6edf6':'#7d97ad'; g.lineWidth=d%30===0?3:1.5; g.beginPath(); g.moveTo(A[0],A[1]); g.lineTo(B[0],B[1]); g.stroke(); }
+  g.font='bold 22px ui-monospace,Menlo,monospace'; g.textAlign='center'; g.textBaseline='middle';
+  for(let d=0;d<360;d+=30){ const t=d===0?'N':d===90?'E':d===180?'S':d===270?'W':String(d/10).padStart(2,'0'), Q=P(d,R+17); g.fillStyle=d%90===0?'#ffd24a':'#cfe3f5'; g.fillText(t,Q[0],Q[1]); }
+  // turn arc: from the old heading to the new one, the way it was dragged
+  const cur=RZ.a.hdg, turn=RZ.cum;
+  if(Math.abs(turn)>=1){ const a0=(RZ.h0-90)*D2R, a1=(RZ.h0+turn-90)*D2R; g.strokeStyle=turn>0?'rgba(74,222,128,.85)':'rgba(255,165,64,.9)'; g.lineWidth=10; g.beginPath(); g.arc(cx,cy,R-40,a0,a1,turn<0); g.stroke(); }
+  // where the aircraft points now (thin grey line + small aircraft in the middle)
+  { const Q=P(cur,R-26); g.strokeStyle='#9fb0c2'; g.lineWidth=2; g.setLineDash([6,5]); g.beginPath(); g.moveTo(cx,cy); g.lineTo(Q[0],Q[1]); g.stroke(); g.setLineDash([]); }
+  g.save(); g.translate(cx,cy); g.rotate(cur*D2R); g.fillStyle='#e6edf6'; g.beginPath();
+  g.moveTo(0,-26); g.lineTo(4,-14); g.lineTo(26,2); g.lineTo(26,7); g.lineTo(4,0); g.lineTo(3,16); g.lineTo(10,22); g.lineTo(10,26); g.lineTo(0,23); g.lineTo(-10,26); g.lineTo(-10,22); g.lineTo(-3,16); g.lineTo(-4,0); g.lineTo(-26,7); g.lineTo(-26,2); g.lineTo(-4,-14); g.closePath(); g.fill(); g.restore();
+  // the arrow you drag (new heading)
+  g.save(); g.translate(cx,cy); g.rotate(RZ.ang*D2R); g.strokeStyle='#ff6ad5'; g.fillStyle='#ff6ad5'; g.lineWidth=7; g.lineCap='round';
+  g.beginPath(); g.moveTo(0,-36); g.lineTo(0,-(R-30)); g.stroke(); g.beginPath(); g.moveTo(0,-(R-4)); g.lineTo(17,-(R-38)); g.lineTo(-17,-(R-38)); g.closePath(); g.fill();
+  g.beginPath(); g.arc(0,-(R-56),11,0,7); g.fill(); g.restore();
+  const n=Math.round(RZ.ang)%360||360, v=$('rzV');
+  v.innerHTML=Math.abs(turn)<1?`<span style="color:#9fb0c2">Şu an ${pad3(cur)}° · oku çevir</span>`:`<span style="color:${turn>0?'#4ade80':'#ffb547'}">${turn>0?'SAĞA':'SOLA'} ${Math.abs(Math.round(turn))}°</span> → <span style="color:#ff6ad5">HDG ${pad3(n)}</span>`;
+}
+setInterval(()=>{ if(RZ&&!rose.hidden){ if(SEL!==RZ.a||!RZ.a.air) closeRose(); else drawRose(); } },200);
+addEventListener('keydown',e=>{ if(e.key==='Escape'&&RZ) closeRose(); });
+pfd.addEventListener('click',e=>{ const a=SEL; if(!a||a.kind!=='ac'||!attZone(e)) return; openRose(a); });
+pfd.addEventListener('mousemove',e=>{ if(!SEL||SEL.kind!=='ac'||!attZone(e)) return; pfd.style.cursor='pointer'; if(NEWP) $('icname').textContent='Heading: tıkla, pusulada oku çevir (sağa / sola)'; });
 
 // ---------- FMS block (compact, like the reference) ----------
 const _renderFMS=renderFMS;
