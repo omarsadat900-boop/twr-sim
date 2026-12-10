@@ -12,6 +12,7 @@ const CAPTCHA_SITE=process.env.RECAPTCHA_SITE_KEY||'', CAPTCHA_SECRET=process.en
 const REG_OPEN=!process.env.RENDER||!!(CAPTCHA_SITE&&CAPTCHA_SECRET);
 // Without SESSION_SECRET a new key is made at every start, so people sign in again after the server restarts or wakes.
 const SECRET=process.env.SESSION_SECRET||crypto.randomBytes(32).toString('hex');
+if(process.env.RENDER&&String(process.env.SESSION_SECRET||'').length<32) console.log('WARNING: SESSION_SECRET is missing or short (use 32+ random characters)');
 const COOKIE='twr_s', SESSION_DAYS=30;
 const GRANT_LOAD_MS=2*60*1000;    // time an approved guest has to open the page
 const GRANT_GRACE_MS=60*1000;     // a dropped connection may come back within this time without a new approval
@@ -51,11 +52,21 @@ function session(req){
     return {email:u.email,name:fullName(u),owner:isOwner(u.email),rank:ownerRank(u.email)}; }catch(e){ return null; }
 }
 const isSecure=req=>!!req.socket.encrypted||String(req.headers['x-forwarded-proto']||'').split(',')[0]==='https';
-const clientIp=req=>String(req.headers['x-forwarded-for']||'').split(',')[0].trim()||req.socket.remoteAddress||'';
+// Render sits behind Cloudflare, which overwrites CF-Connecting-IP / True-Client-IP with the real visitor address.
+// X-Forwarded-For can be typed by the visitor, so it is only the last resort.
+const clientIp=req=>{ const h=req.headers;
+  return String(h['cf-connecting-ip']||h['true-client-ip']||String(h['x-forwarded-for']||'').split(',')[0]||req.socket.remoteAddress||'').trim().slice(0,64); };
 
-// ---------- brute-force brake: per IP and per e-mail, 10 tries per 15 min ----------
+// ---------- brute-force brake ----------
+// limited(key,max,ms): true when `key` already used `max` tries in the last `ms`. hit(key) counts a try.
+// Login counts only wrong passwords: 10 per IP and 10 per e-mail per 15 min, and 300 site-wide per 15 min.
 const tries=new Map();
-function tooMany(key){ const now=Date.now(), t=(tries.get(key)||[]).filter(x=>now-x<15*60e3); t.push(now); tries.set(key,t); return t.length>10; }
+const recent=(key,ms)=>{ const now=Date.now(), t=(tries.get(key)||[]).filter(x=>now-x<ms); if(t.length) tries.set(key,t); else tries.delete(key); return t; };
+const limited=(key,max,ms)=>recent(key,ms).length>=max;
+function hit(key){ const t=tries.get(key)||[]; t.push(Date.now()); tries.set(key,t); if(tries.size>50000) tries.clear(); }
+function tooMany(key,max=10,ms=15*60e3){ if(limited(key,max,ms)) return true; hit(key); return false; }
+setInterval(()=>{ const now=Date.now(); tries.forEach((t,k)=>{ if(!t.length||now-t[t.length-1]>60*60e3) tries.delete(k); }); },10*60e3).unref();
+const sameText=(a,b)=>{ const x=crypto.createHash('sha256').update(String(a)).digest(), y=crypto.createHash('sha256').update(String(b)).digest(); return crypto.timingSafeEqual(x,y); };
 
 // ---------- "I'm not a robot" (Google reCAPTCHA v2) ----------
 async function captchaOk(token,ip){
@@ -78,8 +89,11 @@ async function register(b,ip){
   if(!EMAIL_RE.test(email)) return {error:'email'};
   if(pw.length<8||pw.length>200) return {error:'password'};
   const owner=isOwner(email);
-  if(owner&&(!OWNER_CODE||String(b.ownerCode||'')!==OWNER_CODE)) return {error:b.ownerCode?'ownercode':'needownercode'};
+  // the robot check comes first, so the owner setup code can't be guessed by a script
   if(!(await captchaOk(b.captcha,ip))) return {error:'captcha'};
+  if(owner){ if(!b.ownerCode) return {error:'needownercode'};
+    if(tooMany('ocode:'+email,5,60*60e3)||tooMany('ocode',20,60*60e3)) return {error:'slow'};
+    if(!OWNER_CODE||!sameText(b.ownerCode,OWNER_CODE)) return {error:'ownercode'}; }
   const old=ACC.get(email);
   if(old&&!(owner&&old.status!=='active')) return {error:old.status==='pending'?'pending':'exists'};
   const u={email,first,last,status:owner?'active':'pending',created:Date.now()};
@@ -89,10 +103,12 @@ async function register(b,ip){
   return {ok:true,status:u.status};
 }
 async function login(b,ip){
-  const email=clean(b.email,120).toLowerCase();
-  if(tooMany('login:'+ip)||tooMany('login:'+email)) return {error:'slow'};
+  const email=clean(b.email,120).toLowerCase(), W=15*60e3;
+  if(limited('login:'+ip,10,W)||limited('login:'+email,10,W)||limited('login',300,W)) return {error:'slow'};
   const u=ACC.get(email);
-  if(!u||!(await ACC.checkPassword(u,String(b.password||'')))) return {error:'wrong'};
+  // an unknown e-mail takes as long as a wrong password, so timing doesn't tell which e-mails have accounts
+  const good=await ACC.checkPassword(u||ACC.DUMMY,String(b.password||'').slice(0,200))&&!!u;
+  if(!good){ hit('login:'+ip); hit('login:'+email); hit('login'); return {error:'wrong'}; }
   if(u.status!=='active') return {error:'pending'};
   return {ok:true,user:{email:u.email,name:fullName(u),owner:isOwner(u.email),rank:ownerRank(u.email)}};
 }
@@ -178,6 +194,7 @@ function gateConnection(ws,s){
     let m; try{ m=JSON.parse(raw); }catch(e){ return; }
     if(m.t==='request'){
       const role=m.role==='pilot'?'pilot':'atc';
+      if(tooMany('ask:'+s.email,6,60e3)){ gsend(g,{t:'denied',by:''}); return; }   // no flooding the owners with cards
       if(freeEntry(s,role)){ gsend(g,{t:'granted',role,by:s.name}); return; }
       requests.forEach(r=>{ if(r.gate===g) closeRequest(r,null,{why:'cancel'}); });
       if(!approverOnline(role)){ gsend(g,{t:'noowner',role,head:role==='pilot'?headName():''}); return; }
