@@ -4685,7 +4685,7 @@ const NET = (()=>{
       case 'floor': api.floor[m.ch]=m.holder; txUpdate(); ui(); break;
       case 'deny': wantTx[m.ch]=false; flashMsg(m.why==='busy'?'Frekans meşgul: karşı taraf bırakmadan konuşamazsın.':'Konuşma iznin kapalı (yönetici).'); ui(); break;
       case 'rtc': rtc(m.from,m.data); break;
-      case 'kicked': api.kicked=true; alert('Oturumdan çıkarıldın.'); break;
+      case 'kicked': api.kicked=true; alert('Dersten çıkarıldın.'); break;
     }
   }
   // ---------- voice ----------
@@ -4727,7 +4727,7 @@ const NET = (()=>{
   const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let gateHooked=false;
   function renderPeers(){ const U=opts.ui; if(!U.who) return;
-    if(!gateHooked&&window.TWRGATE){ gateHooked=true; TWRGATE.on(m=>{ if(m.t==='hi') renderPeers(); }); }
+    if(!gateHooked&&window.TWRGATE){ gateHooked=true; TWRGATE.on(m=>{ if(m.t==='hi'||m.t==='people') renderPeers(); }); }
     // with sign-in on, an owner clicks a name to get the permission menu (gate.js); otherwise the admin buttons stay inline
     const G=window.TWRGATE&&TWRGATE.isOwner;
     U.who.innerHTML=api.peers.map(p=>{ const me=p.id===api.id, talk=api.floor.radio===p.id||api.floor.phone===p.id;
@@ -4738,6 +4738,12 @@ const NET = (()=>{
       return `<div class="who"><span><span class="dot" style="background:${talk?'#ff3b3b':p.muted||!p.canTalk?'#888':'#2ecc71'}"></span>${G&&!me?`<span class="twr-pn" data-pid="${p.id}" title="Yetki menüsü">${esc(p.name)}</span>`:esc(p.name)}${me?' (sen)':''}${p.admin?' ★':''}</span><span class="tag">${p.role==='pilot'?'PILOT':'ATC'}</span>${ctl}</div>`; }).join('');
     U.who.querySelectorAll('button[data-op]').forEach(b=>b.onclick=()=>api.send({t:'admin',op:b.dataset.op,id:b.dataset.id,v:b.dataset.v==='1'}));
     U.who.querySelectorAll('.twr-pn').forEach(el=>el.onclick=e=>{ e.stopPropagation(); TWRGATE.personMenu(el.dataset.pid,el); });
+    // owners: one tap to silence everyone they may manage (e.g. while briefing the class), and to give the floor back
+    if(G&&TWRGATE.manageable&&TWRGATE.manageable().length){ const bar=document.createElement('div'); bar.className='who twr-all';
+      const bs='flex:1;font-size:11px;padding:4px;border-radius:6px;border:1px solid rgba(127,140,160,.45);background:transparent;color:inherit;cursor:pointer';
+      bar.innerHTML=`<button type="button" style="${bs}" data-all="1" title="Yönetebildiğin herkesin sesini keser">🔇 Herkesin sesini kes</button><button type="button" style="${bs}" data-all="0">🔈 Herkesin sesini aç</button>`;
+      bar.querySelectorAll('button').forEach(b=>b.onclick=()=>TWRGATE.muteAll(b.dataset.all==='1'));
+      U.who.prepend(bar); }
     if(U.count) U.count.textContent=api.peers.length; }
   function flashMsg(t){ if(opts.toast) opts.toast(t); }
   api.start=o=>{ opts=o;
