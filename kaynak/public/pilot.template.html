@@ -468,6 +468,23 @@ function nosePt(a){ const f=hv(a.hdg), d=noseOff(a); return [a.pos[0]+f[0]*d,a.p
 function mainPt(a){ const f=hv(a.hdg), d=a.perf.mg-a.perf.len/2; return [a.pos[0]-f[0]*d,a.pos[1]-f[1]*d]; }
 function fromNose(t,N,h){ const T=TYPES[t]||t, f=hv(h), d=T.len/2-T.ng; return [N[0]-f[0]*d,N[1]-f[1]*d]; }
 const followGap=a=>a.kind==='veh'?25:(a.perf.w==='L'?80:150);
+// Stand restriction (Omar 2026-12-10, "hepsi kalsın, komşu dolu ise kapalı"): the tower draws aircraft 2x life size (GSC),
+// anchored on the nose wheel, so on the closely spaced real stands two parked aircraft side by side would overlap. A stand is
+// closed while an aircraft parked next to it (or taxiing in to park next to it) would touch the 2x wings / tail of this type.
+function footRect(type,N,h,pad){ const T=TYPES[type]; if(!T) return null; const f=hv(h), n=[f[1],-f[0]], a0=-GSC*(T.len-T.ng)-pad, a1=GSC*T.ng+pad, w=GSC*T.span/2+pad;
+  return [[a0,-w],[a1,-w],[a1,w],[a0,w]].map(([a,l])=>[N[0]+f[0]*a+n[0]*l,N[1]+f[1]*a+n[1]*l]); }
+function rectsHit(A,B){ for(const P of [A,B]) for(let i=0;i<4;i++){ const p=P[i], q=P[(i+1)%4], ax=[q[1]-p[1],p[0]-q[0]];
+    const pr=R=>R.map(v=>v[0]*ax[0]+v[1]*ax[1]), a=pr(A), b=pr(B); if(Math.max(...a)<=Math.min(...b)||Math.max(...b)<=Math.min(...a)) return false; } return true; }
+// the aircraft (if any) that keeps stand sid closed for this type; extra = planned [type,standId] pairs (parked decoration)
+function standBlocker(type,sid,self,extra){ const s=STANDS[sid]; if(!s) return null; const F=footRect(type,s.xy,s.hdg,1.5); if(!F) return null;
+  for(const o of TR){ if(o===self||o.kind!=='ac'||o.air) continue; let G;
+    const to=o.path&&o.path.onEnd==='park'&&STANDS[o.path.arg]?STANDS[o.path.arg]:null;
+    if(to){ if(to.id===sid) return o; G=footRect(o.type,to.xy,to.hdg,0); }
+    else { if(o.stand===sid) return o; G=footRect(o.type,nosePt(o),o.hdg,0); }
+    if(G&&rectsHit(F,G)) return o; }
+  for(const [t,id] of (extra||[])){ const q=STANDS[id]; if(!q) continue; if(id===sid) return {cs:id,type:t}; const G=footRect(t,q.xy,q.hdg,0); if(G&&rectsHit(F,G)) return {cs:id,type:t}; }
+  return null; }
+const standClosedMsg=(sid,o)=>`Park ${sid} kapalı: yanındaki ${o.cs} (${o.type}) ile kanatlar çakışır. Başka park yeri seç.`;
 const OLDTYPE={BE50:'BE40',A321:'A320',B739:'B738',A333:'A359',B77W:'B744',AT72:'DH8D',DA42:'C172'};
 // spoken check for a requested IAS; returns an error text or ''
 function speedError(a,n){ const t=a.perf; if(!a.air) return 'Yerdeki uçağa IAS verilmez; taksi hızı otomatik.';
@@ -1219,6 +1236,7 @@ function commitRoute(m){
   const a=m.a; if(!m.preview){ toast('Önce en az bir nokta seç.'); return; }
   const endNode=NODES[m.preview.end];
   if(m.why==='park'&&!endNode.stand){ toast('Park için son nokta bir park yeri olmalı.'); return; }
+  if(a.kind==='ac'&&endNode.stand){ const o=standBlocker(a.type,endNode.stand,a); if(o){ toast(standClosedMsg(endNode.stand,o)); return; } }
   a.stand=null; const veh=a.kind==='veh';
   startPath(a,m.preview.pts,{spd:veh?20:15,mode:'taxi',onEnd:(!veh&&endNode.stand)?'park':'stop',arg:endNode.stand,status:'Taksi: '+m.preview.names.join(' ')+(endNode.stand?' → '+endNode.stand:endNode.hp?' → '+endNode.hp:'')});
   setMode(null); renderStrips(); renderFMS();
@@ -1799,11 +1817,11 @@ const DECO_TYPES=['C172','C172','C172','BE40','BE40','GLF4','GLF5','DH8D'], DECO
 const pick=a=>a[Math.floor(Math.random()*a.length)], shuffle=a=>{ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
 function decoPlan(){
   const all=Object.values(STANDS), by={}; all.forEach(s=>(by[s.apron]=by[s.apron]||[]).push(s));
-  const gap=s=>Math.min(...all.filter(o=>o!==s).map(o=>dist(o.xy,s.xy)));   // room to the next stand
   const used=new Set(), plan=[];
   for(const ap of shuffle(Object.keys(by).filter(k=>by[k].length>=3)).slice(0,3)){ const got=[];
-    for(const s of shuffle(by[ap].slice())){ if(got.length>=3) break; if(got.some(o=>dist(o.xy,s.xy)<36)) continue;
-      let type=pick(DECO_TYPES); if(TYPES[type].span>gap(s)-4) type='C172';
+    for(const s of shuffle(by[ap].slice())){ if(got.length>=3) break;
+      // a type whose 2x wings fit beside the aircraft already there (stand restriction), else try the next stand
+      let type=pick(DECO_TYPES); if(standBlocker(type,s.id,null,plan.map(q=>[q[2],q[0]]))) type='C172'; if(standBlocker(type,s.id,null,plan.map(q=>[q[2],q[0]]))) continue;
       let cs; do{ cs='TC'+Array.from({length:3},()=>String.fromCharCode(65+Math.floor(Math.random()*26))).join(''); }while(used.has(cs)); used.add(cs);
       got.push(s); plan.push([s.id,cs,type,pick(DECO_DEST)]); } }
   return plan; }
@@ -2015,7 +2033,7 @@ $('aGo').onclick=()=>{
   const loc=$('aLoc').value, base={cs,eta,rfl,type:$('aType').value,airline:$('aAl').value,adep:$('aDep').value.trim(),ades:$('aDes').value.trim(),wpt:$('aWpt').value.trim(),sid:$('aSid').value.trim(),
     ssr:ssr||null,rules:$('aRules').value,rwy:$('aEnd').value};
   let alt=+$('aAlt').value||ELEV, spd=+$('aSpd').value||0, hdg=+$('aHdg').value||0, a;
-  if(loc==='stand'){ const s=STANDS[$('aStand').value]; a=addAircraft({...base,pos:fromNose(base.type,s.xy,s.hdg),hdg:s.hdg,alt:ELEV,spd:0,stand:s.id}); }
+  if(loc==='stand'){ const s=STANDS[$('aStand').value]; { const o=standBlocker(base.type,s.id,null); if(o){ err.textContent=standClosedMsg(s.id,o); return; } } a=addAircraft({...base,pos:fromNose(base.type,s.xy,s.hdg),hdg:s.hdg,alt:ELEV,spd:0,stand:s.id}); }
   else if(loc==='hp'){ const n=NODES[+$('aHp').value], hh=hpHeading(n); a=addAircraft({...base,pos:fromNose(base.type,[n.x,n.y],hh),hdg:hh,alt:ELEV,spd:0}); a.status='Holding point '+n.hp;
     if(n.hpRwy){ const e=n.hpRwy.split('/'); const pick=e.includes(activeRwy)?activeRwy:(e.includes(base.rwy)?base.rwy:e[0]); a.rwy=pick; } }
   else if(loc==='thr'){ const E=base.rwy, R=RW[E]; a=addAircraft({...base,pos:[R.thr[0]+R.u[0]*40,R.thr[1]+R.u[1]*40],hdg:R.qfu,alt:ELEV,spd:0}); a.mode='lined'; a.status='Pistte, hazır '+E; }

@@ -8,8 +8,8 @@ from shapely.geometry import LineString,Polygon,MultiPoint,Point
 from shapely.ops import unary_union
 from collections import defaultdict
 import os
-src=sys.argv[1] if len(sys.argv)>1 else os.path.join(os.path.dirname(__file__),'..','data','ltac.json'); R=30
-d=json.load(open(src)); TWYW=2.8
+src=sys.argv[1] if len(sys.argv)>1 else os.path.join(os.path.dirname(__file__),'..','data','ltac.json'); R=55   # 2026-12-10: softer junction corners (was 30)
+d=json.load(open(src)); TWYW=3.2   # Omar 2026-12-10: a notch wider again (keep equal to TWYW in tower.template.html)
 pav=unary_union([Polygon(p).buffer(0) for p in d['pavement']])
 holes=unary_union([Polygon(p).buffer(0) for p in d['holes']])
 parts=[pav]; strips=[]; caps=defaultdict(list)
@@ -39,7 +39,7 @@ m=m.buffer(R,join_style=1,resolution=8).buffer(-R,join_style=1,resolution=8)   #
 m=m.union(unary_union([Polygon(d['pavement'][i]).buffer(0) for i in (2,6,9)]).convex_hull)   # Apron 5 + G strip: one straight-edged slab
 m=m.difference(holes).union(unary_union(strips))   # as before: taxiway strips stay paved where they cross an island edge
 def clean(g):
-  P=[g] if g.geom_type=='Polygon' else list(g.geoms)
+  P=[g] if g.geom_type=='Polygon' else [q for q in g.geoms if q.geom_type=='Polygon']
   return unary_union([Polygon(p.exterior,[r for r in p.interiors if Polygon(r).area>1500 and not Polygon(r).buffer(-6).is_empty]) for p in P])
 m=clean(m).simplify(0.25)
 geoms=[m] if m.geom_type=='Polygon' else list(m.geoms)
