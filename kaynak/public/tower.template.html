@@ -445,18 +445,6 @@ const X0=-450, X1=2650, Y0=-700, Y1=3450, R=1;
   if(!GROUND){ g.fillStyle='#8f8462'; g.fillRect(0,0,TW,TH); }
   let seed=7; const rnd=()=>{ seed=(seed*16807)%2147483647; return seed/2147483647; };
   if(!GROUND) for(let i=0;i<6000;i++){ const x=rnd()*TW, y=rnd()*TH, r=15+rnd()*70; g.fillStyle=`rgba(${rnd()<.5?'90,84,58':'160,150,114'},${0.02+rnd()*0.04})`; g.beginPath(); g.ellipse(x,y,r,r*(0.5+rnd()),rnd()*3,0,7); g.fill(); }
-  // runway strips (Omar 2026-12-10: "pist kenarlarında toprak varsa toprak, çimenli ise çimen"): the 10 m satellite image looked
-  // smeared beside the runways. The strip gets a sharp 1 m ground of dry grass on soil (the colours of the real strips in the
-  // Sentinel-2 image), fading into the satellite ground at its edge, and a compacted-soil shoulder along each runway edge.
-  if(GROUND){ const c2=document.createElement('canvas'); c2.width=c2.height=256; const q=c2.getContext('2d'); let sd=11; const r=()=>{ sd=(sd*16807)%2147483647; return sd/2147483647; };
-    q.fillStyle='#74684b'; q.fillRect(0,0,256,256);
-    for(let i=0;i<700;i++){ q.fillStyle=`rgba(${r()<.55?'92,80,56':'128,121,84'},${0.25+r()*0.35})`; q.beginPath(); q.ellipse(r()*256,r()*256,2+r()*10,1+r()*5,r()*3,0,7); q.fill(); }
-    for(let i=0;i<12000;i++){ q.fillStyle=r()<.5?'rgba(156,146,102,.5)':'rgba(64,57,40,.45)'; q.fillRect(r()*256,r()*256,1,1+r()*1.5); }
-    const pat=g.createPattern(c2,'repeat');
-    for(const rw of DATA.runways){ const qg=rwyGeom(rw), hw=rw.width/2*RWYW;
-      for(const [w,al] of [[150,0.3],[142,0.55],[134,0.8],[126,1]]){ g.globalAlpha=al; g.fillStyle=pat; poly(rect(qg.a,qg.u,qg.n,-rw.stopway-60+(150-w),qg.L+rw.stopway+60-(150-w),w)); g.fill(); }
-      g.globalAlpha=1; g.fillStyle='#8b7656'; poly(rect(qg.a,qg.u,qg.n,-rw.stopway,qg.L+rw.stopway,hw+9)); g.fill(); }
-    g.globalAlpha=1; }
   // pavement: one outline with straight curbs (kaynak/tools/pavemask.py); fallback = AIP polygons + a strip along every line
   const PM=DATA.pave_mask;
   const maskPath=()=>{ g.beginPath(); for(const m of PM) for(const r of [m.o,...m.h]){ r.forEach((q,i)=>{ const [x,y]=P(q); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); } };
@@ -493,6 +481,77 @@ const X0=-450, X1=2650, Y0=-700, Y1=3450, R=1;
   // the grass is transparent here: the terrain below (draped with the Sentinel-2 image) shows the real ground
   if(TERR) terrainMesh(TERR,X0,X1,Y0,Y1); else { const g2=new THREE.PlaneGeometry(2*22*NM,2*22*NM); g2.rotateX(-Math.PI/2); const p=new THREE.Mesh(g2,new THREE.MeshBasicMaterial({color:'#8c8162'})); p.position.set(TOWER.x,-0.6,-TOWER.y); scene.add(p); NIGHT_MATS.push(p.material); }
 }
+
+// ---------- 3D soil ground (Omar 2026-12-11: "grass looks bad; make it soil, 3D and good looking") ----------
+// The islands between aprons / taxiways / runways and the runway strips get a real ground mesh instead of the smeared 10 m
+// satellite image: dry soil with pebbles, cracks and sparse dry tufts (1 cm-ish detail, repeating every 16 m), large lighter /
+// darker / olive patches in the vertex colours, and a gentle relief (up to ~0.5 m) that the sun shades, sinking under the
+// pavement at the curbs so the concrete edge stays sharp.
+{ const S=2, MW=Math.round((X1-X0)/S), MH=Math.round((Y1-Y0)/S);
+  // 1) where the soil goes: runway strips (150 m each side) and the islands inside the pavement, minus pavement and runways
+  const mc=document.createElement('canvas'); mc.width=MW; mc.height=MH; const g=mc.getContext('2d'), P=p=>[(p[0]-X0)/S,(Y1-p[1])/S];
+  const path=(pts)=>{ pts.forEach((q,i)=>{ const [x,y]=P(q); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); };
+  g.fillStyle='#fff'; for(const rw of DATA.runways){ const q=rwyGeom(rw); g.beginPath(); path(rect(q.a,q.u,q.n,-rw.stopway-170,q.L+rw.stopway+170,200)); g.fill(); }
+  const PM=DATA.pave_mask||[]; g.fillStyle='#000'; g.beginPath(); for(const m of PM) path(m.o); g.fill();
+  g.fillStyle='#f00'; g.beginPath(); for(const m of PM) for(const h of m.h) path(h); g.fill();   // islands: red = never faded
+  g.fillStyle='#000'; for(const rw of DATA.runways){ const q=rwyGeom(rw); g.beginPath(); path(rect(q.a,q.u,q.n,-rw.stopway,q.L+rw.stopway,rw.width/2*RWYW+1)); g.fill(); }
+  const px=g.getImageData(0,0,MW,MH).data, M=new Float32Array(MW*MH); const ISL=new Uint8Array(MW*MH); for(let i=0;i<M.length;i++){ M[i]=px[i*4]/255; ISL[i]=px[i*4]>128&&px[i*4+1]<128?1:0; }
+  // grow the island marks by 6 m so the mesh cells along their curbs stay fully opaque
+  for(let pass=0;pass<2;pass++){ const src=ISL.slice(); for(let y=0;y<MH;y++) for(let x=0;x<MW;x++){ if(src[y*MW+x]) continue;
+    for(let k=-3;k<=3;k++){ const xx=pass?x:x+k, yy=pass?y+k:y; if(xx>=0&&xx<MW&&yy>=0&&yy<MH&&src[yy*MW+xx]){ ISL[y*MW+x]=1; break; } } } }
+  // blurred copy: 0 at the curbs, 1 a few metres inside (the relief fades in from the edges)
+  const B=M.slice(), T=new Float32Array(M.length), r=4;
+  for(let pass=0;pass<2;pass++){ for(let y=0;y<MH;y++){ let acc=0; for(let x=-r;x<MW+r;x++){ if(x+r<MW) acc+=B[y*MW+x+r]; if(x-r-1>=0) acc-=B[y*MW+x-r-1]; if(x>=0&&x<MW) T[y*MW+x]=acc/(2*r+1); } }
+    for(let x=0;x<MW;x++){ let acc=0; for(let y=-r;y<MH+r;y++){ if(y+r<MH) acc+=T[(y+r)*MW+x]; if(y-r-1>=0) acc-=T[(y-r-1)*MW+x]; if(y>=0&&y<MH) B[y*MW+x]=acc/(2*r+1); } } }
+  // eroded copy: 1 only where everything within ~6 m is soil. Only those vertices may rise above the pavement level, so a 3 m
+  // mesh cell never pokes up over the concrete at the curb (that gave jagged saw-tooth edges)
+  const E=M.slice(), e2=3; for(let pass=0;pass<2;pass++){ const src=E.slice();
+    for(let y=0;y<MH;y++) for(let x=0;x<MW;x++){ let v=1; if(pass===0){ for(let k=-e2;k<=e2&&v>0;k++){ const xx=x+k; v=Math.min(v,xx<0||xx>=MW?0:src[y*MW+xx]); } }
+      else { for(let k=-e2;k<=e2&&v>0;k++){ const yy=y+k; v=Math.min(v,yy<0||yy>=MH?0:src[yy*MW+x]); } } E[y*MW+x]=v; } }
+  // 2) value noise for relief and colour patches
+  const hash=(i,j)=>{ let h=(i*374761393+j*668265263)|0; h=(h^(h>>>13))*1274126177|0; return ((h^(h>>>16))>>>0)/4294967295; };
+  const vn=(x,y)=>{ const i=Math.floor(x), j=Math.floor(y), a=x-i, b=y-j, sa=a*a*(3-2*a), sb=b*b*(3-2*b);
+    return (hash(i,j)*(1-sa)+hash(i+1,j)*sa)*(1-sb)+(hash(i,j+1)*(1-sa)+hash(i+1,j+1)*sa)*sb; };
+  const fbm=(x,y)=>vn(x/40,y/40)*0.5+vn(x/13,y/13)*0.3+vn(x/4.5,y/4.5)*0.2;
+  // 3) mesh: a 3 m grid, only cells touching soil
+  const G=3, nx=Math.round((X1-X0)/G), ny=Math.round((Y1-Y0)/G), idx=new Int32Array((nx+1)*(ny+1)).fill(-1), pos=[], col=[], uv=[], ind=[];
+  const at=(A,x,y)=>{ const i=Math.min(MW-1,Math.max(0,Math.round((x-X0)/S))), j=Math.min(MH-1,Math.max(0,Math.round((Y1-y)/S))); return A[j*MW+i]; };
+  // outer edge of the runway strip: the soil fades out over ~40 m with a ragged line into the satellite ground (no straight cut)
+  const RG=DATA.runways.map(rw=>({q:rwyGeom(rw),sw:rw.stopway}));
+  const fade=(x,y)=>{ let f=1e9; for(const {q,sw} of RG){ const dx=x-q.a[0], dy=y-q.a[1], s=dx*q.u[0]+dy*q.u[1], t=Math.abs(dx*q.n[0]+dy*q.n[1]);
+      f=Math.min(f,Math.max(t-150,-sw-120-s,s-(q.L+sw+120))); }
+    const v=f+(vn(x/25+3,y/25+5)-0.5)*40+(vn(x/7,y/7)-0.5)*12; return 1-Math.min(1,Math.max(0,(v+5)/40)); };
+  const fa=[];
+  const c=new THREE.Color(), cA=new THREE.Color('#86735a'), cB=new THREE.Color('#ab9877'), cC=new THREE.Color('#75704f'), cD=new THREE.Color('#5a4b38');
+  const V=(i,j)=>{ const k=j*(nx+1)+i; if(idx[k]>=0) return idx[k]; const x=X0+i*G, y=Y0+j*G, m=at(B,x,y), n=fbm(x,y);
+    // m2: 0 at the curb (blur = 0.5 there), 1 about 8 m inside. At the curb the soil lies just under the pavement level, so the
+    // concrete edge drawn on the pavement texture stays crisp; inside it rises into gentle mounds
+    const m2=Math.min(1,Math.max(0,(m-0.5)*2.2)), h=at(M,x,y)<0.5?-0.35:at(E,x,y)<0.5?-0.12:-0.12+m2*Math.max(0,Math.max(0,TH(x,y))+0.3+(n-0.4)*1.6);
+    pos.push(x,h,-y); uv.push(x/16,y/16); fa.push(at(ISL,x,y)?1:fade(x,y));
+    const p1=vn(x/55+7,y/55+3), p2=vn(x/18+1,y/18+9); c.copy(cA).lerp(cB,Math.min(1,Math.max(0,p1*1.6-0.3))).lerp(cC,Math.max(0,p2-0.5)*1.8).lerp(cD,Math.max(0,0.42-n)*2.0);
+    col.push(c.r,c.g,c.b); return idx[k]=pos.length/3-1; };
+  for(let j=0;j<ny;j++) for(let i=0;i<nx;i++){ const x=X0+(i+0.5)*G, y=Y0+(j+0.5)*G;
+    let any=0; for(let u=-1;u<=1&&!any;u++) for(let w=-1;w<=1&&!any;w++) if(at(M,x+u*G,y+w*G)>=0.5) any=1; if(!any) continue;
+    const a=V(i,j), b=V(i+1,j), d=V(i+1,j+1), e=V(i,j+1); ind.push(a,b,d,a,d,e); }
+  const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2)); geo.setIndex(ind); geo.computeVertexNormals(); geo.setAttribute('fa',new THREE.Float32BufferAttribute(fa,1));
+  // 4) soil texture: 1024 px per 16 m tile
+  const tc=document.createElement('canvas'); tc.width=tc.height=1024; const q=tc.getContext('2d'); let sd=29; const R_=()=>{ sd=(sd*16807)%2147483647; return sd/2147483647; };
+  q.fillStyle='#b7a688'; q.fillRect(0,0,1024,1024);
+  const blob=(n,rmin,rmax,colf)=>{ for(let i=0;i<n;i++){ const x=R_()*1024, y=R_()*1024, rr=rmin+R_()*(rmax-rmin); q.fillStyle=colf(); for(const ox of [-1024,0,1024]) for(const oy of [-1024,0,1024]){ q.beginPath(); q.ellipse(x+ox,y+oy,rr,rr*(0.5+R_()*0.5),R_()*3,0,7); q.fill(); } } };
+  blob(260,20,90,()=>`rgba(${R_()<.5?'150,132,104':'205,192,165'},${0.12+R_()*0.18})`);          // soft damp / dry patches
+  blob(3500,1,4,()=>`rgba(${R_()<.5?'110,96,76':'225,214,190'},${0.35+R_()*0.4})`);                 // grit
+  blob(900,2,6,()=>`rgba(${120+R_()*60|0},${110+R_()*50|0},${95+R_()*40|0},0.9)`);                 // pebbles
+  q.lineCap='round'; for(let i=0;i<140;i++){ let x=R_()*1024, y=R_()*1024, a=R_()*6.28; q.strokeStyle='rgba(90,76,58,0.45)'; q.lineWidth=1+R_()*1.5; q.beginPath(); q.moveTo(x,y);   // dry cracks
+    for(let k=0;k<6;k++){ a+=(R_()-0.5)*1.2; x+=Math.cos(a)*(12+R_()*20); y+=Math.sin(a)*(12+R_()*20); q.lineTo(x,y); } q.stroke(); }
+  for(let i=0;i<420;i++){ const x=R_()*1024, y=R_()*1024, n=6+R_()*14|0, dry=R_()<0.7;                                         // sparse dry tufts
+    for(let k=0;k<n;k++){ const a=-Math.PI/2+(R_()-0.5)*2.2, L=6+R_()*14; q.strokeStyle=dry?`rgba(${170+R_()*40|0},${150+R_()*30|0},${95+R_()*25|0},0.85)`:`rgba(${105+R_()*30|0},${112+R_()*30|0},${62+R_()*20|0},0.85)`;
+      q.lineWidth=1+R_(); q.beginPath(); q.moveTo(x,y); q.quadraticCurveTo(x+Math.cos(a)*L*0.5,y+Math.sin(a)*L*0.5,x+Math.cos(a)*L,y+Math.sin(a)*L*0.9); q.stroke(); } }
+  const tex=new THREE.CanvasTexture(tc); tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.anisotropy=renderer.capabilities.getMaxAnisotropy(); tex.minFilter=THREE.LinearMipmapLinearFilter;
+  const mat=new THREE.MeshLambertMaterial({map:tex,vertexColors:true,color:'#ffffff',transparent:true,depthWrite:false});   // no depth write: the pavement drawn after always wins at the curb (0.1 m apart is below the depth precision 1 km away)
+  mat.onBeforeCompile=sh=>{ sh.vertexShader='attribute float fa;\nvarying float vFa;\n'+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvFa=fa;');
+    sh.fragmentShader='varying float vFa;\n'+sh.fragmentShader.replace('#include <dithering_fragment>','#include <dithering_fragment>\ngl_FragColor.a*=vFa;'); }; mat.userData.day='#ffffff'; NIGHT_MATS.push(mat);
+  const soil=new THREE.Mesh(geo,mat); soil.renderOrder=-2; scene.add(soil); window.__soil=soil; }
 
 // painted markings as geometry (sharp at any distance)
 const buf={ white:[], yellow:[] };
