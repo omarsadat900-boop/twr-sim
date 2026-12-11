@@ -38,6 +38,9 @@ m=unary_union(parts)
 m=m.buffer(R,join_style=1,resolution=8).buffer(-R,join_style=1,resolution=8)   # fillets in the inside corners, fills small bites
 m=m.union(unary_union([Polygon(d['pavement'][i]).buffer(0) for i in (2,6,9)]).convex_hull)   # Apron 5 + G strip: one straight-edged slab
 m=m.difference(holes).union(unary_union(strips))   # as before: taxiway strips stay paved where they cross an island edge
+# Omar 2026-12-11: the soil islands between aprons and taxiways (D2 / 200s, Apron 1-3) must stay as they were before the
+# taxiways were widened in PR #64: data "islands" = those islands, always cut out again
+if d.get('islands'): m=m.difference(unary_union([Polygon(h).buffer(0) for h in d['islands']]))
 def clean(g):
   P=[g] if g.geom_type=='Polygon' else [q for q in g.geoms if q.geom_type=='Polygon']
   return unary_union([Polygon(p.exterior,[r for r in p.interiors if Polygon(r).area>1500 and not Polygon(r).buffer(-6).is_empty]) for p in P])

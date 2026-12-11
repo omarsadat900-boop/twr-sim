@@ -88,3 +88,9 @@ detay sayfaları ECC ile hizalandı). Sadece referans için; yollar eski ortama 
 - Taksi: TWYW 3.2 (tower + pavemask.py), pavemask köşe yarıçapı 55 m; kavşak ve kırılmalarda sarı kavisli çizgiler (sadece çizim).
 - Ara bekleme noktaları eklendi: A3IHP, D2IHP2 (D2 üstünde; eski D2IHP D üstünde), ACIHP, ABIHP2. Kulede ara bekleme çizgisi 1.2 m.
 - Pist şeritleri (150 m) kulede keskin kuru çimen/toprak dokusu, pist kenarında toprak omuz.
+
+## Güncelleme 2026-12-11 (toprak adacıkları, 3D toprak)
+- PR #64'te taksi yolları genişleyince kaybolan toprak adacıkları (D2 / 200'lü parklar yanı, Apron 1–3 arası vb.) geri geldi:
+  `ltac.json` → `islands` (PR #64 öncesi pave_mask delikleri); `tools/pavemask.py` bunları her zaman betondan çıkarır.
+- Çimen dokusu kaldırıldı (Ömer: çim kötü görünüyor). Kulede pist şeritleri ve adacıklar 3D toprak ağı: hafif tümsekli, çakıl/çatlak/kuru ot
+  dokulu; kaldırım kenarında betonun altında kalır (depthWrite yok), şeridin dış kenarı uydu zeminine yumuşak geçer.
